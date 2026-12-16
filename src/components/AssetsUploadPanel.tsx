@@ -52,16 +52,18 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
 
   const uploadFormField = async (fieldName: string, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    // Sao chép ngay: ô chọn tệp được xóa (value = '') ngay sau khi gọi hàm này
+    const files = Array.from(fileList);
     setUploadingField(fieldName);
     try {
       if (!(await hasServer())) {
         // Không có máy chủ: đọc tệp ngay trên trình duyệt
-        onAssetsUploaded(await localUpload(fieldName, fileList));
+        onAssetsUploaded(await localUpload(fieldName, files));
         return;
       }
       const formData = new FormData();
-      for (let i = 0; i < fileList.length; i++) {
-        formData.append(fieldName, fileList[i]);
+      for (const f of files) {
+        formData.append(fieldName, f);
       }
 
       const res = await fetch('/api/upload-assets', {

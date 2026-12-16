@@ -35,7 +35,7 @@ function randomId(n = 6): string {
 
 export async function localUpload(
   fieldName: string,
-  files: FileList
+  files: File[]
 ): Promise<{ docText?: string; docFilename?: string; photos?: UploadedPhoto[]; logoUrl?: string }> {
   if (fieldName === 'docx') {
     const f = files[0];
