@@ -294,7 +294,7 @@ export default function App() {
             })}
           </div>
 
-          <div className="overflow-y-auto p-3 min-h-0">
+          <div className="@container overflow-y-auto p-3 min-h-0">
         <div>
           {activeTab === 'assets' && (
             <AssetsUploadPanel

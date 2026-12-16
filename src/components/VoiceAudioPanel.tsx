@@ -310,7 +310,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col @lg:flex-row @lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div>
           <h2 className="text-lg font-display font-semibold text-white">
             03. Giọng đọc phát thanh viên & Nhạc nền thời sự
@@ -367,7 +367,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
           setPlayingOriginal(null);
         }}
       />
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 @4xl:grid-cols-2 gap-5">
         <section className="bg-[#0F172A] border border-slate-800 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -427,7 +427,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
               <h4 className="text-xs font-semibold text-slate-200">{g.title}</h4>
               <span className="text-[11px] text-slate-500 text-right">{g.note}</span>
             </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 @lg:grid-cols-2 gap-2.5">
             {VOICE_OPTIONS.filter((v) => v.group === g.id).map((v) => {
               const active = project.voiceName === v.id;
               const isLoading = loadingPreviewVoice === v.id;
@@ -589,7 +589,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
               return (
                 <div
                   key={sc.id}
-                  className="bg-[#0F172A] border border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  className="bg-[#0F172A] border border-slate-800 rounded-xl p-4 flex flex-col @4xl:flex-row @4xl:items-center justify-between gap-4"
                 >
                   <div className="space-y-1 flex-1 min-w-0">
                     <div className="flex items-center gap-2 text-xs">

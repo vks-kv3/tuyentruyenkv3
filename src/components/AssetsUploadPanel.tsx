@@ -93,7 +93,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col @lg:flex-row @lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div>
           <h2 className="text-lg font-display font-semibold text-white">
             01. Tiếp nhận tư liệu sản xuất bản tin
@@ -123,7 +123,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
       </div>
 
       {/* 2x2 Input Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 @4xl:grid-cols-2 gap-5">
         {/* 1. Word Document */}
         <section className="bg-[#0F172A] border border-slate-800 rounded-xl p-5 flex flex-col gap-4">
           <div className="flex items-start justify-between gap-3">
@@ -241,7 +241,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
 
       {/* 3. Real Activity Photos Grid */}
       <section className="bg-[#0F172A] border border-slate-800 rounded-xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col @lg:flex-row @lg:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <ImageIcon className="w-5 h-5 text-emerald-400 shrink-0" />
             <div>
@@ -290,7 +290,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
             <p className="text-xs text-slate-500 mt-1">Hỗ trợ JPG, PNG, WEBP chất lượng cao</p>
           </button>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 @lg:grid-cols-3 @2xl:grid-cols-4 @4xl:grid-cols-5 gap-3">
             {photos.map((photo, index) => (
               <div
                 key={photo.id}

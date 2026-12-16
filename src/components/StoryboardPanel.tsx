@@ -100,7 +100,7 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col @lg:flex-row @lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div>
           <h2 className="text-lg font-display font-semibold text-white">
             02. Kịch bản phân cảnh & Đồ họa tiêu đề
@@ -135,8 +135,8 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
       {project.facts && (
         <div className="bg-[#0F172A] border border-slate-800 rounded-xl p-5 space-y-3">
           <h3 className="text-sm font-semibold text-white">Thông tin đối chiếu từ File Word</h3>
-          <dl className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="md:col-span-2">
+          <dl className="grid grid-cols-1 @2xl:grid-cols-2 gap-4 text-xs">
+            <div className="@2xl:col-span-2">
               <dt className="text-slate-400">Tiêu đề chính</dt>
               <dd className="text-slate-100 font-medium mt-0.5">{project.facts.mainTitle}</dd>
             </div>
@@ -149,7 +149,7 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
               <dd className="text-slate-200 mt-0.5">{project.facts.location}</dd>
             </div>
             {project.facts.verifiedPersons.length > 0 && (
-              <div className="md:col-span-2">
+              <div className="@2xl:col-span-2">
                 <dt className="text-slate-400">Nhân vật & chức danh xác thực</dt>
                 <dd className="text-slate-200 mt-1 flex flex-wrap gap-x-6 gap-y-1">
                   {project.facts.verifiedPersons.map((vp, idx) => (
@@ -191,7 +191,7 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
           <label className="block text-xs text-slate-400">
             Kiểu dáng thanh tiêu đề phía dưới (Lower Third)
           </label>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-3">
             {([
               {
                 id: 'diagonal-classic' as LowerThirdStyle,
@@ -280,8 +280,8 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="md:col-span-2">
+        <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-4">
+          <div className="@2xl:col-span-2">
             <label className="block text-xs text-slate-400 mb-1.5">
               Nội dung thanh tiêu đề dưới (In hoa, chạy từ phải sang trái)
             </label>
@@ -392,10 +392,10 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
               return (
                 <div
                   key={scene.id}
-                  className="bg-[#0F172A] border border-slate-800 rounded-xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start"
+                  className="bg-[#0F172A] border border-slate-800 rounded-xl p-4 grid grid-cols-1 @4xl:grid-cols-12 gap-4 items-start"
                 >
                   {/* Thumbnail + Photo Selector */}
-                  <div className="lg:col-span-3 space-y-2">
+                  <div className="@4xl:col-span-3 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-mono-tabular font-semibold text-blue-400">
                         Cảnh {String(index + 1).padStart(2, '0')}
@@ -432,7 +432,7 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
                   </div>
 
                   {/* Script & Controls */}
-                  <div className="lg:col-span-9 space-y-3">
+                  <div className="@4xl:col-span-9 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <input
                         type="text"
@@ -488,7 +488,7 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
                     </div>
 
                     {/* Scene Parameters */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                    <div className="grid grid-cols-2 @lg:grid-cols-4 gap-2.5 text-xs">
                       <div>
                         <label className="block text-slate-400 mb-1">Thời lượng (giây)</label>
                         <input

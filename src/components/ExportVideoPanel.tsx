@@ -131,7 +131,7 @@ export const ExportVideoPanel: React.FC<ExportVideoPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col @lg:flex-row @lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
         <div>
           <h2 className="text-lg font-display font-semibold text-white">
             04. Dựng & Xuất Video Bản Tin MP4
@@ -152,8 +152,8 @@ export const ExportVideoPanel: React.FC<ExportVideoPanelProps> = ({
       </div>
 
       {/* Export Controls & Pre-Flight Summary */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section className="lg:col-span-5 bg-[#0F172A] border border-slate-800 rounded-xl p-5 space-y-5">
+      <div className="grid grid-cols-1 @4xl:grid-cols-12 gap-5">
+        <section className="@4xl:col-span-5 bg-[#0F172A] border border-slate-800 rounded-xl p-5 space-y-5">
           <div className="space-y-3">
             <h3 className="text-sm font-semibold text-white">Thông số xuất bản</h3>
             <div className="grid grid-cols-2 gap-2.5">
@@ -247,7 +247,7 @@ export const ExportVideoPanel: React.FC<ExportVideoPanelProps> = ({
         </section>
 
         {/* Rendered Output Video Player */}
-        <section className="lg:col-span-7 bg-[#0F172A] border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+        <section className="@4xl:col-span-7 bg-[#0F172A] border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
           {renderedVideo ? (
             <>
               <div className="flex items-center justify-between gap-3">
