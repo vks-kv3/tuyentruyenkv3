@@ -166,15 +166,23 @@ export async function localAnalyzeStoryboard(
 
   let lastErr = '';
   let parsed: any = null;
-  for (const model of ANALYZE_MODELS) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const reqBody = JSON.stringify({
+    contents: [{ role: 'user', parts }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA },
+  });
+  const post = (model: string) =>
+    fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA },
-      }),
+      body: reqBody,
     });
+  for (const model of ANALYZE_MODELS) {
+    let res = await post(model);
+    // Quá tải tạm thời (503/500): chờ rồi thử lại tối đa 2 lần
+    for (let attempt = 1; attempt <= 2 && (res.status === 503 || res.status === 500); attempt++) {
+      await new Promise((r) => setTimeout(r, 2500 * attempt));
+      res = await post(model);
+    }
     const body: any = await res.json().catch(() => ({}));
     if (res.ok) {
       const text = (body?.candidates?.[0]?.content?.parts || []).map((x: any) => x.text || '').join('').trim();
@@ -185,9 +193,14 @@ export async function localAnalyzeStoryboard(
     if (res.status === 401 || res.status === 403 || /api key not valid/i.test(lastErr)) {
       throw new Error('Khóa Gemini không hợp lệ hoặc chưa được cấp quyền.');
     }
-    if (res.status !== 404 && res.status !== 429) break;
+    if (![404, 429, 500, 503].includes(res.status)) break; // lỗi khác: dừng; còn lại thử mô hình tiếp theo
   }
-  if (!parsed) throw new Error(`Gemini báo lỗi khi lập kịch bản: ${lastErr.slice(0, 300)}`);
+  if (!parsed) {
+    if (/high demand|overloaded|unavailable/i.test(lastErr)) {
+      throw new Error('Máy chủ Gemini đang quá tải (không phải lỗi của phần mềm). Vui lòng bấm lại sau 1–2 phút.');
+    }
+    throw new Error(`Gemini báo lỗi khi lập kịch bản: ${lastErr.slice(0, 300)}`);
+  }
 
   const validIds = new Set(photos.map((p) => p.id));
   const raw: any[] = parsed.scenes || [];

@@ -109,6 +109,10 @@ export async function browserTts(voiceName: string, text: string): Promise<{ url
   outer: for (const model of MODELS) {
     for (const v of voice === fallback ? [voice] : [voice, fallback]) {
       let r = await call(model, v);
+      for (let attempt = 1; attempt <= 2 && (r.status === 503 || r.status === 500); attempt++) {
+        await new Promise((res) => setTimeout(res, 2000 * attempt));
+        r = await call(model, v);
+      }
       if (r.status === 429) {
         // Chờ theo gợi ý của Gemini (nếu ngắn) rồi thử lại một lần
         const delay = retryDelaySec(r.body);
@@ -133,7 +137,7 @@ export async function browserTts(voiceName: string, text: string): Promise<{ url
       if (!(last?.status === 429 && r.status === 404)) last = { ...r, model };
       if (r.status === 400 && /api key/i.test(JSON.stringify(r.body))) break outer;
       if (r.status === 401 || r.status === 403) break outer;
-      if (r.status === 404 || r.status === 429) continue outer; // thử mô hình khác (hạn mức tính riêng)
+      if ([404, 429, 500, 503].includes(r.status)) continue outer; // thử mô hình khác (hạn mức tính riêng)
     }
   }
   const msg = last?.body?.error?.message || `HTTP ${last?.status}`;
@@ -149,6 +153,9 @@ export async function browserTts(voiceName: string, text: string): Promise<{ url
         ? `Khóa Gemini này chưa có hạn mức cho mô hình đọc giọng (${last.model}). Cần bật thanh toán (billing) cho dự án của khóa trong Google AI Studio, hoặc dùng khóa của dự án đã bật thanh toán. Chi tiết: ${msg.slice(0, 300)}`
         : `Khóa Gemini đã hết lượt đọc giọng trong lúc này (${last.model})${delay ? `, thử lại sau khoảng ${delay} giây` : ', thử lại sau ít phút'}. Chi tiết: ${msg.slice(0, 300)}`
     );
+  }
+  if (/high demand|overloaded|unavailable/i.test(msg)) {
+    throw new Error('Máy chủ Gemini đang quá tải (không phải lỗi của phần mềm). Vui lòng thử lại sau 1–2 phút.');
   }
   throw new Error(`Gemini báo lỗi: ${msg}`);
 }
