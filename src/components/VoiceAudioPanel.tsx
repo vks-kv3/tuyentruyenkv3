@@ -303,7 +303,15 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
 
   const handleGenerateAll = async () => {
     const validScenes = project.scenes.filter((s) => s.narration.trim().length > 0);
-    if (validScenes.length === 0) return;
+    const emptyScenes = project.scenes.filter((s) => s.narration.trim().length === 0);
+    if (validScenes.length === 0) {
+      const text =
+        'Các phân cảnh chưa có lời dẫn nên chưa có gì để đọc. Vào bước 02. Kịch bản, nhập lời dẫn cho từng cảnh ' +
+        '(hoặc ở bước 01 bấm "Phân tích & Lập kịch bản chi tiết" để AI tự viết lời dẫn), rồi quay lại đây.';
+      setPanelMsg({ kind: 'error', text });
+      onError(text);
+      return;
+    }
 
     setBatchProgress({ current: 0, total: validScenes.length });
     setPanelMsg(null);
@@ -326,6 +334,11 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
         const text = `Chưa tạo được giọng đọc cho ${failed.join(', ')}: ${lastErr}`;
         setPanelMsg({ kind: 'error', text });
         onError(text);
+      } else if (emptyScenes.length) {
+        setPanelMsg({
+          kind: 'info',
+          text: `Đã bỏ qua ${emptyScenes.map((s) => `cảnh ${s.sceneIndex}`).join(', ')} vì chưa có lời dẫn.`,
+        });
       }
     } finally {
       setBatchProgress(null);
