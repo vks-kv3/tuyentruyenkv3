@@ -11,6 +11,8 @@ import { fileURLToPath } from 'url';
 import { promisify } from 'util';
 import { generateNewsroomBgmWav, readWavInfo } from './server/audioUtils.ts';
 import { renderBroadcastMp4, type RenderSceneInput } from './server/ffmpegRenderer.ts';
+import { resolveVoiceCodes, synthesizeToWav, VbeeError } from './server/vbee.ts';
+import { isVbeeVoiceId, VBEE_VOICES } from './src/lib/vbeeVoices.ts';
 
 dotenv.config();
 
@@ -125,6 +127,13 @@ async function createScaledJpegBase64(imagePath: string): Promise<string | null>
     return null;
   }
   return null;
+}
+
+function publicBaseUrl(req: express.Request): string {
+  const fromEnv = process.env.APP_URL?.trim();
+  if (fromEnv && /^https?:\/\//.test(fromEnv)) return fromEnv.replace(/\/+$/, '');
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+  return `${proto}://${req.get('host')}`;
 }
 
 const upload = multer({
@@ -422,6 +431,26 @@ NGUYÊN TẮC BẮT BUỘC:
         return;
       }
 
+      if (isVbeeVoiceId(voiceName)) {
+        const hash = crypto.createHash('md5').update(`${sceneId}:${voiceName}:${text}`).digest('hex').slice(0, 8);
+        const filename = `tts_${sceneId}_${hash}.wav`;
+        const outPath = path.join(AUDIO_DIR, filename);
+        if (!fs.existsSync(outPath)) {
+          await synthesizeToWav({
+            voiceId: voiceName,
+            text,
+            webhookUrl: `${publicBaseUrl(req)}/api/vbee-webhook`,
+            outWavPath: outPath,
+          });
+        }
+        const info = readWavInfo(fs.readFileSync(outPath));
+        res.json({
+          audioUrl: `/media/audio/${filename}`,
+          durationSec: Number(info.durationSec.toFixed(2)),
+        });
+        return;
+      }
+
       const ai = getGenAIClient();
       const selectedVoice = ['Charon', 'Fenrir', 'Orus', 'Kore'].includes(String(voiceName))
         ? String(voiceName)
@@ -474,6 +503,10 @@ NGUYÊN TẮC BẮT BUỘC:
       });
     } catch (err: unknown) {
       console.error('TTS error:', err);
+      if (err instanceof VbeeError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
       const formatted = formatGeminiError(err);
       res.status(formatted.status).json({ error: formatted.message });
     }
@@ -560,6 +593,25 @@ NGUYÊN TẮC BẮT BUỘC:
   });
 
   // 4. Generate a previewable newsroom background music WAV
+  // 3c. Vbee: endpoint nhận callback (bắt buộc với Batch API; kết quả được lấy bằng cách hỏi lại theo requestId)
+  app.post('/api/vbee-webhook', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // 3d. Vbee: kiểm tra cấu hình và các giọng đã tìm thấy mã trên tài khoản
+  app.get('/api/vbee-status', async (_req, res) => {
+    try {
+      const codes = await resolveVoiceCodes(true);
+      res.json({
+        configured: true,
+        voices: VBEE_VOICES.map((v) => ({ id: v.id, name: v.name, available: Boolean(codes[v.slug]) })),
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.json({ configured: false, error: message, voices: [] });
+    }
+  });
+
   app.get('/api/bgm-preview', (req, res) => {
     try {
       const duration = Math.min(180, Math.max(10, Number(req.query.duration) || 30));

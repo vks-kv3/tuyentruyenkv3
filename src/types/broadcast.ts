@@ -1,6 +1,7 @@
 export type MotionEffect = 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right';
 export type TransitionEffect = 'fade' | 'dissolve' | 'slide-left';
-export type VoiceOption = 'Charon' | 'Fenrir' | 'Orus' | 'Kore';
+export type GeminiVoice = 'Charon' | 'Fenrir' | 'Orus' | 'Kore';
+export type VoiceOption = GeminiVoice | `vbee:${string}`;
 export type ExportResolution = '1080p' | '4k';
 export type LowerThirdStyle = 'diagonal-classic' | 'modern-chevron' | 'minimal-editorial';
 

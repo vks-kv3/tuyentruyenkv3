@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, Music, Play, RefreshCw, Square, Volume2 } from 'lucide-react';
 import type { BroadcastProject, StoryboardScene, VoiceOption } from '../types/broadcast';
+import { VBEE_VOICES } from '../lib/vbeeVoices';
 
 interface VoiceAudioPanelProps {
   project: BroadcastProject;
@@ -13,12 +14,21 @@ interface VoiceAudioPanelProps {
 const DEFAULT_SAMPLE_TEXT =
   'Bản tin hoạt động của Viện Kiểm sát nhân dân Khu vực 3, tỉnh Quảng Trị. Tiếp tục nâng cao chất lượng công tác thực hành quyền công tố và kiểm sát hoạt động tư pháp.';
 
-const VOICE_OPTIONS: Array<{ id: VoiceOption; label: string; desc: string }> = [
+const VOICE_OPTIONS: Array<{ id: VoiceOption; label: string; desc: string; sampleUrl?: string }> = [
   { id: 'Charon', label: 'Charon — Nam trung trầm, trang trọng', desc: 'Phù hợp bản tin thời sự chính thống' },
   { id: 'Fenrir', label: 'Fenrir — Nam trầm, đĩnh đạc', desc: 'Chất giọng dày, nghiêm trang hội nghị' },
   { id: 'Orus', label: 'Orus — Nam ấm áp, truyền cảm', desc: 'Nhịp đọc mạch lạc, gần gũi' },
   { id: 'Kore', label: 'Kore — Nữ phát thanh viên chuẩn mực', desc: 'Tùy chọn giọng nữ truyền hình' },
+  // Giọng tin tức miền Bắc của Vbee: nghe thử bằng file mẫu có sẵn, tạo giọng thật qua API Vbee
+  ...VBEE_VOICES.map((v) => ({
+    id: v.id,
+    label: `Vbee — ${v.name}`,
+    desc: 'Giọng tin tức miền Bắc (Vbee) · nghe thử bằng file mẫu',
+    sampleUrl: `${import.meta.env.BASE_URL}voices/${v.slug}.m4a`,
+  })),
 ];
+
+type VbeeStatus = { configured: boolean; error?: string; voices: Array<{ id: string; available: boolean }> };
 
 export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   project,
@@ -37,6 +47,27 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   const [loadingPreviewVoice, setLoadingPreviewVoice] = useState<VoiceOption | null>(null);
   const [playingPreviewVoice, setPlayingPreviewVoice] = useState<VoiceOption | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [vbeeStatus, setVbeeStatus] = useState<VbeeStatus | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/vbee-status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data) setVbeeStatus(data as VbeeStatus);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const vbeeNote = (id: VoiceOption): string | null => {
+    if (!id.startsWith('vbee:') || !vbeeStatus) return null;
+    if (!vbeeStatus.configured) return 'Chưa kết nối Vbee (thiếu VBEE_APP_ID / VBEE_TOKEN)';
+    const hit = vbeeStatus.voices.find((x) => x.id === id);
+    return hit && !hit.available ? 'Chưa tìm thấy giọng này trên tài khoản Vbee' : null;
+  };
 
   useEffect(() => {
     const firstNarration = project.scenes[0]?.narration?.trim();
@@ -65,8 +96,9 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
       setPlayingPreviewVoice(null);
     }
 
+    const option = VOICE_OPTIONS.find((o) => o.id === voiceId);
     const cacheKey = `${voiceId}::${sampleText.trim()}`;
-    let audioUrl = previewCache[cacheKey];
+    let audioUrl = option?.sampleUrl || previewCache[cacheKey];
 
     if (!audioUrl) {
       setLoadingPreviewVoice(voiceId);
@@ -266,6 +298,9 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
                   <div>
                     <div className="text-xs font-semibold leading-snug">{v.label}</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">{v.desc}</div>
+                    {vbeeNote(v.id) && (
+                      <div className="text-[11px] text-amber-400 mt-0.5">{vbeeNote(v.id)}</div>
+                    )}
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
                     <span className={`text-[11px] font-medium ${active ? 'text-blue-300' : 'text-slate-500'}`}>
