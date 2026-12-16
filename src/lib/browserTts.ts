@@ -47,6 +47,15 @@ function pcmToWav(pcm: Uint8Array, sampleRate: number): Uint8Array {
   return out;
 }
 
+function retryDelaySec(body: any): number | null {
+  const details: any[] = body?.error?.details || [];
+  const d = details.find((x) => typeof x?.retryDelay === 'string')?.retryDelay;
+  const m = d ? /([\d.]+)s/.exec(d) : null;
+  if (m) return Math.ceil(Number(m[1]));
+  const m2 = /retry in ([\d.]+)s/i.exec(body?.error?.message || '');
+  return m2 ? Math.ceil(Number(m2[1])) : null;
+}
+
 /** Tạo âm thanh nghe thử, trả về URL blob phát được ngay. */
 export async function browserPreviewVoice(voiceName: string, text: string): Promise<string> {
   const key = getBrowserGeminiKey();
@@ -76,10 +85,18 @@ export async function browserPreviewVoice(voiceName: string, text: string): Prom
     return { ok: res.ok, status: res.status, body };
   };
 
-  let last: { status: number; body: any } | null = null;
+  let last: { status: number; body: any; model?: string } | null = null;
   outer: for (const model of MODELS) {
     for (const v of voice === fallback ? [voice] : [voice, fallback]) {
-      const r = await call(model, v);
+      let r = await call(model, v);
+      if (r.status === 429) {
+        // Chờ theo gợi ý của Gemini (nếu ngắn) rồi thử lại một lần
+        const delay = retryDelaySec(r.body);
+        if (delay !== null && delay <= 25) {
+          await new Promise((res) => setTimeout(res, (delay + 1) * 1000));
+          r = await call(model, v);
+        }
+      }
       if (r.ok) {
         const inline = r.body?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData)?.inlineData;
         if (!inline?.data) throw new Error('Gemini không trả về âm thanh.');
@@ -89,16 +106,26 @@ export async function browserPreviewVoice(voiceName: string, text: string): Prom
         const wav = isWav ? bytes : pcmToWav(bytes, rate);
         return URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
       }
-      last = r;
+      // Giữ lỗi hạn mức làm lỗi chính để báo cho người dùng
+      if (!(last?.status === 429 && r.status === 404)) last = { ...r, model };
       if (r.status === 400 && /api key/i.test(JSON.stringify(r.body))) break outer;
-      if (r.status === 401 || r.status === 403 || r.status === 429) break outer;
-      if (r.status === 404) continue outer; // mô hình không có → thử mô hình khác
+      if (r.status === 401 || r.status === 403) break outer;
+      if (r.status === 404 || r.status === 429) continue outer; // thử mô hình khác (hạn mức tính riêng)
     }
   }
   const msg = last?.body?.error?.message || `HTTP ${last?.status}`;
-  if (last?.status === 401 || last?.status === 403 || /api key/i.test(msg)) {
+  console.warn('Gemini TTS error', last);
+  if (last?.status === 401 || last?.status === 403 || /api key not valid/i.test(msg)) {
     throw new Error('Khóa Gemini không hợp lệ hoặc chưa được cấp quyền.');
   }
-  if (last?.status === 429) throw new Error('Gemini đang giới hạn tần suất, vui lòng thử lại sau ít phút.');
+  if (last?.status === 429) {
+    const zero = /limit:\s*0\b/.test(msg);
+    const delay = retryDelaySec(last.body);
+    throw new Error(
+      zero
+        ? `Khóa Gemini này chưa có hạn mức cho mô hình đọc giọng (${last.model}). Cần bật thanh toán (billing) cho dự án của khóa trong Google AI Studio, hoặc dùng khóa của dự án đã bật thanh toán. Chi tiết: ${msg.slice(0, 300)}`
+        : `Khóa Gemini đã hết lượt đọc giọng trong lúc này (${last.model})${delay ? `, thử lại sau khoảng ${delay} giây` : ', thử lại sau ít phút'}. Chi tiết: ${msg.slice(0, 300)}`
+    );
+  }
   throw new Error(`Gemini báo lỗi: ${msg}`);
 }
