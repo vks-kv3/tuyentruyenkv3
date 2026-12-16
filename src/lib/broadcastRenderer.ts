@@ -592,16 +592,8 @@ export function renderBroadcastFrame(
     ctx.restore();
   }
 
-  // Closing slate or lower-third ticker
-  const isClosingActive = Boolean(activeScene.isClosingScene && localT >= 0.35);
-
-  if (isClosingActive) {
-    const fadeIn = Math.min(1, (localT - 0.35) / 0.6);
-    ctx.save();
-    ctx.globalAlpha = fadeIn;
-    drawClosingSlate(ctx, W, H, project.unitName, project.closingSubtitle);
-    ctx.restore();
-  } else if (tickerVisible) {
+  // Không dùng khung chữ kết thúc: cảnh cuối kết thúc tự nhiên bằng hình ảnh
+  if (tickerVisible) {
     // Thanh tiêu đề chỉ hiện ở đầu bản tin; 0,5 giây cuối trượt xuống và mờ dần
     const remain = tickerTiming.showSec - currentTimeSec;
     const outP = remain < 0.5 ? 1 - remain / 0.5 : 0;
@@ -702,9 +694,8 @@ export function generateExportPlates(
   const tickerYOffsetTall = Math.round((1080 - tallH1080) + (tallH1080 - 88) / 2 + 2);
   const tickerYOffsetCompact = Math.round((1080 - compactH1080) + (compactH1080 - 88) / 2 + 2);
 
-  const closingSlatePngBase64 = makeLayer((ctx) => {
-    drawClosingSlate(ctx, W, H, project.unitName, project.closingSubtitle);
-  });
+  // Khung chữ kết thúc đã bỏ: lớp trong suốt để bản xuất bằng máy chủ cũng kết thúc tự nhiên
+  const closingSlatePngBase64 = makeLayer(() => {});
 
   const tickerTiming = getTickerTiming(project);
   const personTagsBySceneId: Record<string, string> = {};
