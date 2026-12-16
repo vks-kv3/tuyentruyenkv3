@@ -140,9 +140,9 @@ export function findSimilarVoice(id: unknown): SimilarVoice | undefined {
 }
 
 // Chỉ đạo giọng ngắn gọn cho Gemini 3.8 (ô speech_metadata.style). Tài liệu khuyên viết ngắn:
-// mô tả dài làm giọng bị trôi. Yêu cầu đọc nhanh sẵn vì Gemini đọc tiếng Việt khá chậm;
+// mô tả dài làm giọng bị trôi. Yêu cầu nhịp nhanh vừa vì Gemini đọc tiếng Việt khá chậm;
 // mức tốc độ chính xác do phần mềm chỉnh sau (voiceDsp.ts).
-const ANCHOR = 'professional Vietnamese TV news anchor, standard Hanoi accent, speaking fast, rapid fluent delivery';
+const ANCHOR = 'professional Vietnamese TV news anchor, standard Hanoi accent, brisk news-reading pace';
 const DELIVERY: Record<string, string> = {
   Charon: 'authoritative, fluent',
   Fenrir: 'deep, dignified, confident',

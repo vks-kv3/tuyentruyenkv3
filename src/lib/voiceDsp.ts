@@ -243,5 +243,5 @@ export function levelVoice(src: Pcm): Pcm {
 export function tempoFor(parts: Pcm[], texts: string[], targetSpm: number): number {
   const sec = parts.reduce((s, p) => s + p.pcm.length / p.rate, 0);
   const spm = (texts.reduce((s, t) => s + countSyllables(t), 0) / sec) * 60;
-  return Math.max(0.85, Math.min(1.45, targetSpm / spm));
+  return Math.max(0.8, Math.min(1.45, targetSpm / spm));
 }
