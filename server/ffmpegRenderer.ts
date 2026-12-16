@@ -266,7 +266,8 @@ export async function renderBroadcastMp4(input: RenderJobInput): Promise<{
     ? Math.min(closingHideTickerTimeFull, tickerShowSeconds)
     : closingHideTickerTimeFull;
 
-  const tallEnd = Math.min(openingTallSeconds, closingHideTickerTime);
+  // Thanh tiêu đề giữ một kích thước (lớn) suốt thời gian hiển thị
+  const tallEnd = closingHideTickerTime;
   const scaleFactor = resolution === '4k' ? 2 : 1;
   const effectiveSpeed = tickerSpeed * scaleFactor;
   const yTall = Math.round(tickerYOffsetTall * scaleFactor);

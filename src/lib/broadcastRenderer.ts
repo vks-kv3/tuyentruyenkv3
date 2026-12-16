@@ -576,15 +576,16 @@ export function renderBroadcastFrame(
   // Lower-third sizing (tall in opening seconds, then smoothly compacting)
   const { tallH, compactH } = getLowerThirdHeights(H, style);
   const tickerTiming = getTickerTiming(project);
-  const tallUntil = Math.min(project.openingTallSeconds || 5, tickerTiming.showSec);
-  const isTall = currentTimeSec < tallUntil;
+  // Thanh tiêu đề giữ nguyên một kích thước trong suốt thời gian hiển thị (không thu nhỏ giữa chừng)
+  const isTall = true;
   const barH = isTall ? tallH : compactH;
   const tickerVisible = currentTimeSec < tickerTiming.showSec;
   // Khi thanh tiêu đề đã tắt, thẻ tên nhân vật hạ xuống sát mép dưới
   const tagBaseH = tickerVisible ? barH : Math.round(H * 0.03);
 
   // Person tag if enabled
-  if (activeScene.personTag?.show && activeScene.personTag.name && !activeScene.isClosingScene) {
+  // Không hiển thị thẻ tên nhân vật (họ tên, chức danh) trên bản tin
+  if (false && activeScene.personTag?.show && activeScene.personTag.name && !activeScene.isClosingScene) {
     const tagAlpha = localT < 0.4 ? localT / 0.4 : localT > activeScene.durationSec - 0.4 ? Math.max(0, (activeScene.durationSec - localT) / 0.4) : 1;
     ctx.save();
     ctx.globalAlpha = tagAlpha;
@@ -707,7 +708,8 @@ export function generateExportPlates(
         : accTime < Math.min(project.openingTallSeconds || 5, tickerTiming.showSec)
         ? tallH
         : compactH;
-    if (sc.personTag?.show && sc.personTag.name && !sc.isClosingScene) {
+    // Không hiển thị thẻ tên nhân vật trên bản tin xuất ra
+    if (false && sc.personTag?.show && sc.personTag.name && !sc.isClosingScene) {
       personTagsBySceneId[sc.id] = makeLayer((ctx) => {
         drawPersonTag(ctx, W, H, sc.personTag.name, sc.personTag.title, barHForScene, style);
       });

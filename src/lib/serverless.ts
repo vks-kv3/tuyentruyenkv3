@@ -232,7 +232,7 @@ export async function localAnalyzeStoryboard(
       personTag: {
         name: String(sc.personTagName || ''),
         title: String(sc.personTagTitle || ''),
-        show: Boolean(sc.showPersonTag && sc.personTagName),
+        show: false, // không dùng thẻ tên nhân vật trên bản tin
       },
       isClosingScene: idx === raw.length - 1 ? true : Boolean(sc.isClosingScene),
     };
