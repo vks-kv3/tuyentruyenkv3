@@ -80,6 +80,24 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   const [vbeeStatus, setVbeeStatus] = useState<VbeeStatus | null>(null);
   const [playingOriginal, setPlayingOriginal] = useState<string | null>(null);
   const [noServer, setNoServer] = useState(false);
+  const [panelMsg, setPanelMsg] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
+
+  const similarOf = (vbeeId: string): VoiceOption => `mau:${vbeeId.slice('vbee:'.length)}` as VoiceOption;
+  const selectVoice = (id: VoiceOption) => {
+    if (noServer && id.startsWith('vbee:')) {
+      const alt = similarOf(id);
+      onUpdateProject({ voiceName: alt });
+      setPanelMsg({
+        kind: 'info',
+        text: `Giọng gốc Vbee chỉ dùng được khi chạy trên máy chủ. Đã chọn giọng tương tự: ${
+          VOICE_OPTIONS.find((o) => o.id === alt)?.label || alt
+        }.`,
+      });
+      return;
+    }
+    setPanelMsg(null);
+    onUpdateProject({ voiceName: id });
+  };
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [keyInput, setKeyInput] = useState(() => getBrowserGeminiKey());
   const [pendingPreview, setPendingPreview] = useState<VoiceOption | null>(null);
@@ -121,6 +139,14 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
       if (!ok) setNoServer(true);
     });
   }, []);
+
+  // Trang không có máy chủ mà đang chọn giọng gốc Vbee: tự chuyển sang giọng tương tự
+  useEffect(() => {
+    if (noServer && project.voiceName.startsWith('vbee:')) {
+      selectVoice(project.voiceName);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noServer, project.voiceName]);
 
   useEffect(() => {
     let cancelled = false;
@@ -280,14 +306,27 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     if (validScenes.length === 0) return;
 
     setBatchProgress({ current: 0, total: validScenes.length });
+    setPanelMsg(null);
+    const failed: string[] = [];
+    let lastErr = '';
     try {
       for (let i = 0; i < validScenes.length; i++) {
         setBatchProgress({ current: i + 1, total: validScenes.length });
         setGeneratingSceneId(validScenes[i].id);
-        await generateSingleTts(validScenes[i]);
+        try {
+          await generateSingleTts(validScenes[i]);
+        } catch (err: unknown) {
+          lastErr = err instanceof Error ? err.message : 'Lỗi khi tạo giọng đọc.';
+          failed.push(`cảnh ${validScenes[i].sceneIndex}`);
+          // Lỗi do cấu hình (thiếu khóa, khóa sai, giọng không dùng được): dừng luôn, các cảnh sau cũng sẽ lỗi
+          if (/khóa|Vbee|không hợp lệ/i.test(lastErr)) break;
+        }
       }
-    } catch (err: unknown) {
-      onError(err instanceof Error ? err.message : 'Lỗi khi tạo giọng đọc.');
+      if (failed.length) {
+        const text = `Chưa tạo được giọng đọc cho ${failed.join(', ')}: ${lastErr}`;
+        setPanelMsg({ kind: 'error', text });
+        onError(text);
+      }
     } finally {
       setBatchProgress(null);
       setGeneratingSceneId(null);
@@ -299,7 +338,9 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     try {
       await generateSingleTts(scene);
     } catch (err: unknown) {
-      onError(err instanceof Error ? err.message : 'Lỗi khi tạo lại giọng đọc.');
+      const text = err instanceof Error ? err.message : 'Lỗi khi tạo lại giọng đọc.';
+      setPanelMsg({ kind: 'error', text });
+      onError(text);
     } finally {
       setGeneratingSceneId(null);
     }
@@ -354,6 +395,21 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {panelMsg && (
+        <div
+          className={`flex items-start justify-between gap-3 rounded-lg px-3 py-2.5 text-xs leading-relaxed border ${
+            panelMsg.kind === 'error'
+              ? 'bg-red-950/60 border-red-700/60 text-red-100'
+              : 'bg-amber-500/10 border-amber-500/40 text-amber-100'
+          }`}
+        >
+          <span>{panelMsg.text}</span>
+          <button type="button" onClick={() => setPanelMsg(null)} className="shrink-0 opacity-70 hover:opacity-100" aria-label="Đóng">
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Voice & BGM Settings */}
       <audio
@@ -425,7 +481,9 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
           <div key={g.id} className="space-y-2">
             <div className="flex items-baseline justify-between gap-2 pt-1">
               <h4 className="text-xs font-semibold text-slate-200">{g.title}</h4>
-              <span className="text-[11px] text-slate-500 text-right">{g.note}</span>
+              <span className="text-[11px] text-slate-500 text-right">
+                {noServer && g.id === 'vbee' ? 'Trang đang chạy không có máy chủ nên chưa dùng được nhóm này' : g.note}
+              </span>
             </div>
           <div className="grid grid-cols-1 @lg:grid-cols-2 gap-2.5">
             {VOICE_OPTIONS.filter((v) => v.group === g.id).map((v) => {
@@ -437,14 +495,16 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
                   key={v.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => onUpdateProject({ voiceName: v.id })}
+                  onClick={() => selectVoice(v.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      onUpdateProject({ voiceName: v.id });
+                      selectVoice(v.id);
                     }
                   }}
                   className={`text-left p-3 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${
+                    noServer && v.group === 'vbee' ? 'opacity-60 ' : ''
+                  }${
                     active
                       ? 'bg-blue-950/50 border-blue-500 text-white'
                       : 'bg-[#0B1120] border-slate-800 text-slate-300 hover:border-slate-700'
@@ -453,7 +513,12 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
                   <div>
                     <div className="text-xs font-semibold leading-snug">{v.label}</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">{v.desc}</div>
-                    {vbeeNote(v.id) && (
+                    {noServer && v.group === 'vbee' && (
+                      <div className="text-[11px] text-amber-400 mt-0.5">
+                        Chỉ dùng khi chạy trên máy chủ · bấm sẽ chọn giọng tương tự
+                      </div>
+                    )}
+                    {!noServer && vbeeNote(v.id) && (
                       <div className="text-[11px] text-amber-400 mt-0.5">{vbeeNote(v.id)}</div>
                     )}
                   </div>
