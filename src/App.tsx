@@ -6,6 +6,7 @@ import { ExportVideoPanel } from './components/ExportVideoPanel';
 import { StoryboardPanel } from './components/StoryboardPanel';
 import { VoiceAudioPanel } from './components/VoiceAudioPanel';
 import { calibrateTickerParams } from './lib/broadcastRenderer';
+import { hasServer, localAnalyzeStoryboard } from './lib/serverless';
 import type {
   BroadcastProject,
   RenderedVideoResult,
@@ -86,17 +87,22 @@ export default function App() {
     setErrorMsg(null);
     setIsAnalyzing(true);
     try {
-      const res = await fetch('/api/analyze-and-storyboard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          docText,
-          photos: photos.map((p) => ({ id: p.id, filename: p.filename, url: p.url })),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Không thể phân tích tài liệu.');
+      let data: { facts: any; tickerText: string; scenes: StoryboardScene[] };
+      if (!(await hasServer())) {
+        data = await localAnalyzeStoryboard(docText, photos);
+      } else {
+        const res = await fetch('/api/analyze-and-storyboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            docText,
+            photos: photos.map((p) => ({ id: p.id, filename: p.filename, url: p.url })),
+          }),
+        });
+        data = await res.json();
+        if (!res.ok) {
+          throw new Error((data as any).error || 'Không thể phân tích tài liệu.');
+        }
       }
 
       const cal = calibrateTickerParams(data.tickerText || '');

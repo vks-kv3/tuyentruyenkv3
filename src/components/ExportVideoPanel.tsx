@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Download, FileCode, Film, Loader2, AlertTriangle } from 'lucide-react';
 import { generateExportPlates } from '../lib/broadcastRenderer';
+import { renderVideoInBrowser } from '../lib/localRender';
+import { hasServer } from '../lib/serverless';
 import type {
   BroadcastProject,
   ExportResolution,
@@ -51,6 +53,11 @@ export const ExportVideoPanel: React.FC<ExportVideoPanelProps> = ({
     setIsRendering(true);
     setRenderPhase('Đang chuẩn bị lớp đồ họa độ phân giải cao...');
     try {
+      if (!(await hasServer())) {
+        const result = await renderVideoInBrowser(project, photos, setRenderPhase);
+        onRenderComplete(result);
+        return;
+      }
       await document.fonts.ready;
       const logoImg = project.logoUrl ? await loadImage(project.logoUrl).catch(() => null) : null;
       const generated = generateExportPlates(project, logoImg);
@@ -254,7 +261,7 @@ export const ExportVideoPanel: React.FC<ExportVideoPanelProps> = ({
                   </div>
                 </div>
                 <a
-                  href={`${renderedVideo.videoUrl}?download=1`}
+                  href={renderedVideo.videoUrl.startsWith('blob:') ? renderedVideo.videoUrl : `${renderedVideo.videoUrl}?download=1`}
                   download={renderedVideo.filename}
                   className="flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors whitespace-nowrap shrink-0"
                 >

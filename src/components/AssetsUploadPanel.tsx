@@ -1,3 +1,4 @@
+import { hasServer, localUpload } from '../lib/serverless';
 import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -53,6 +54,11 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
     if (!fileList || fileList.length === 0) return;
     setUploadingField(fieldName);
     try {
+      if (!(await hasServer())) {
+        // Không có máy chủ: đọc tệp ngay trên trình duyệt
+        onAssetsUploaded(await localUpload(fieldName, fileList));
+        return;
+      }
       const formData = new FormData();
       for (let i = 0; i < fileList.length; i++) {
         formData.append(fieldName, fileList[i]);

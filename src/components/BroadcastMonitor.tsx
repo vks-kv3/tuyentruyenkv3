@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Grid, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { LoadedMediaCache, renderBroadcastFrame } from '../lib/broadcastRenderer';
+import { hasServer, localBgmUrl } from '../lib/serverless';
 import type { BroadcastProject, UploadedPhoto } from '../types/broadcast';
 
 interface BroadcastMonitorProps {
@@ -31,6 +32,10 @@ export const BroadcastMonitor: React.FC<BroadcastMonitorProps> = ({ project, pho
 
   // Synchronized audio elements
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [serverOk, setServerOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    hasServer().then(setServerOk);
+  }, []);
   const bgmAudioRef = useRef<HTMLAudioElement | null>(null);
   const lastPlayedSceneIdRef = useRef<string | null>(null);
 
@@ -186,7 +191,8 @@ export const BroadcastMonitor: React.FC<BroadcastMonitorProps> = ({ project, pho
     }
   };
 
-  const bgmPreviewUrl = `/api/bgm-preview?duration=${Math.max(15, Math.ceil(totalDuration || 30))}`;
+  const bgmDuration = Math.max(15, Math.ceil(totalDuration || 30));
+  const bgmPreviewUrl = serverOk === false ? localBgmUrl(bgmDuration) : `/api/bgm-preview?duration=${bgmDuration}`;
 
   return (
     <div className="bg-[#0F172A] border border-slate-800 rounded-xl overflow-hidden">

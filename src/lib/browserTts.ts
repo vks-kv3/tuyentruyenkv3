@@ -56,8 +56,28 @@ function retryDelaySec(body: any): number | null {
   return m2 ? Math.ceil(Number(m2[1])) : null;
 }
 
+function wavDurationSec(b: Uint8Array): number {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const channels = v.getUint16(22, true) || 1;
+  const rate = v.getUint32(24, true) || 24000;
+  const bits = v.getUint16(34, true) || 16;
+  let off = 12;
+  while (off + 8 <= b.length) {
+    const id = String.fromCharCode(b[off], b[off + 1], b[off + 2], b[off + 3]);
+    const size = v.getUint32(off + 4, true);
+    if (id === 'data') return Math.min(size, b.length - off - 8) / (rate * channels * (bits / 8));
+    off += 8 + size + (size % 2);
+  }
+  return (b.length - 44) / (rate * channels * (bits / 8));
+}
+
 /** Tạo âm thanh nghe thử, trả về URL blob phát được ngay. */
 export async function browserPreviewVoice(voiceName: string, text: string): Promise<string> {
+  return (await browserTts(voiceName, text)).url;
+}
+
+/** Đọc `text` bằng Gemini TTS ngay trên trình duyệt; trả blob URL (WAV) và thời lượng. */
+export async function browserTts(voiceName: string, text: string): Promise<{ url: string; durationSec: number }> {
   const key = getBrowserGeminiKey();
   if (!key) throw new Error('Chưa nhập khóa Gemini.');
 
@@ -104,7 +124,10 @@ export async function browserPreviewVoice(voiceName: string, text: string): Prom
         const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
         const rate = Number(/rate=(\d+)/.exec(inline.mimeType || '')?.[1] || 24000);
         const wav = isWav ? bytes : pcmToWav(bytes, rate);
-        return URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+        return {
+          url: URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })),
+          durationSec: Number(wavDurationSec(wav).toFixed(2)),
+        };
       }
       // Giữ lỗi hạn mức làm lỗi chính để báo cho người dùng
       if (!(last?.status === 429 && r.status === 404)) last = { ...r, model };

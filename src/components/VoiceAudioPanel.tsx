@@ -3,7 +3,8 @@ import { Loader2, Mic, Music, Play, RefreshCw, Square, Volume2 } from 'lucide-re
 import type { BroadcastProject, StoryboardScene, VoiceOption } from '../types/broadcast';
 import { VBEE_VOICES } from '../lib/vbeeVoices';
 import { SIMILAR_VOICES } from '../lib/similarVoices';
-import { browserPreviewVoice, getBrowserGeminiKey, setBrowserGeminiKey } from '../lib/browserTts';
+import { browserPreviewVoice, browserTts, getBrowserGeminiKey, setBrowserGeminiKey } from '../lib/browserTts';
+import { hasServer, localBgmUrl } from '../lib/serverless';
 
 interface VoiceAudioPanelProps {
   project: BroadcastProject;
@@ -101,6 +102,12 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   };
 
   useEffect(() => {
+    hasServer().then((ok) => {
+      if (!ok) setNoServer(true);
+    });
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     fetch('/api/vbee-status')
       .then((r) => (r.ok ? r.json() : null))
@@ -156,7 +163,8 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
       setLoadingPreviewVoice(voiceId);
       try {
         const textToSpeak = sampleText.trim() || DEFAULT_SAMPLE_TEXT;
-        let serverless = noServer;
+        let serverless = noServer || !(await hasServer());
+        if (serverless) setNoServer(true);
         if (!serverless) {
           let res: Response | null = null;
           try {
@@ -211,18 +219,32 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   };
 
   const generateSingleTts = async (scene: StoryboardScene): Promise<void> => {
-    const res = await fetch('/api/generate-tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sceneId: scene.id,
-        text: scene.narration,
-        voiceName: project.voiceName,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || `Không thể tạo giọng đọc cho cảnh ${scene.sceneIndex}.`);
+    let data: { audioUrl: string; durationSec: number };
+    if (!(await hasServer())) {
+      setNoServer(true);
+      if (project.voiceName.startsWith('vbee:')) {
+        throw new Error('Giọng gốc Vbee cần chạy trên máy chủ. Trên trang này hãy chọn giọng trong nhóm "Giọng tương tự" hoặc "Giọng Gemini".');
+      }
+      if (!getBrowserGeminiKey()) {
+        setShowKeyBox(true);
+        throw new Error('Cần nhập khóa Gemini (ô màu vàng ở mục chọn giọng) để tạo giọng đọc trên trình duyệt.');
+      }
+      const r = await browserTts(project.voiceName, scene.narration);
+      data = { audioUrl: r.url, durationSec: r.durationSec };
+    } else {
+      const res = await fetch('/api/generate-tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sceneId: scene.id,
+          text: scene.narration,
+          voiceName: project.voiceName,
+        }),
+      });
+      data = await res.json();
+      if (!res.ok) {
+        throw new Error((data as any).error || `Không thể tạo giọng đọc cho cảnh ${scene.sceneIndex}.`);
+      }
     }
 
     const patch: Partial<StoryboardScene> = {
@@ -533,7 +555,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
 
           <div className="pt-1">
             <p className="text-xs text-slate-400 mb-1.5">Nghe thử giai điệu nhạc nền thời sự:</p>
-            <audio controls src="/api/bgm-preview?duration=24" className="w-full h-9" preload="none" />
+            <audio controls src={noServer ? localBgmUrl(24) : "/api/bgm-preview?duration=24"} className="w-full h-9" preload="none" />
           </div>
         </section>
       </div>
