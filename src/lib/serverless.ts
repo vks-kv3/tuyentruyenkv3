@@ -6,6 +6,7 @@
 
 import type { DocumentFacts, StoryboardScene, UploadedPhoto } from '../types/broadcast';
 import { getBrowserGeminiKey } from './browserTts';
+import { pickTextModels } from './geminiModels';
 
 let serverProbe: Promise<boolean> | null = null;
 
@@ -64,7 +65,7 @@ export async function localUpload(
 
 // ---------- 2. Lập kịch bản bằng Gemini ----------
 
-const ANALYZE_MODELS = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+const ANALYZE_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
 
 async function imageToJpegBase64(url: string, maxW = 768): Promise<string | null> {
   try {
@@ -165,7 +166,9 @@ export async function localAnalyzeStoryboard(
   parts.push({ text: `${SYSTEM_PROMPT}\n\n=== NỘI DUNG FILE WORD CHÍNH THỨC ===\n${docText}` });
 
   let lastErr = '';
+  let firstErr = '';
   let parsed: any = null;
+  const models = await pickTextModels(key, ANALYZE_MODELS);
   const reqBody = JSON.stringify({
     contents: [{ role: 'user', parts }],
     generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA },
@@ -176,7 +179,7 @@ export async function localAnalyzeStoryboard(
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: reqBody,
     });
-  for (const model of ANALYZE_MODELS) {
+  for (const model of models) {
     let res = await post(model);
     // Quá tải tạm thời (503/500): chờ rồi thử lại tối đa 2 lần
     for (let attempt = 1; attempt <= 2 && (res.status === 503 || res.status === 500); attempt++) {
@@ -190,13 +193,17 @@ export async function localAnalyzeStoryboard(
       break;
     }
     lastErr = body?.error?.message || `HTTP ${res.status}`;
-    if (res.status === 401 || res.status === 403 || /api key not valid/i.test(lastErr)) {
+    if (/api key not valid|API_KEY_INVALID/i.test(lastErr) || res.status === 401) {
       throw new Error('Khóa Gemini không hợp lệ hoặc chưa được cấp quyền.');
     }
-    if (![404, 429, 500, 503].includes(res.status)) break; // lỗi khác: dừng; còn lại thử mô hình tiếp theo
+    // Mô hình đã ngừng / không có cho khóa này: thử mô hình khác, không coi là lỗi chính
+    const unavailable = res.status === 404 || /no longer available|not found|not supported|deprecated/i.test(lastErr);
+    if (!unavailable && !firstErr) firstErr = lastErr;
+    if (!unavailable && ![403, 429, 500, 503].includes(res.status)) break;
   }
   if (!parsed) {
-    if (/high demand|overloaded|unavailable/i.test(lastErr)) {
+    if (firstErr) lastErr = firstErr;
+    if (/high demand|overloaded|unavailable/i.test(lastErr) && !/no longer available/i.test(lastErr)) {
       throw new Error('Máy chủ Gemini đang quá tải (không phải lỗi của phần mềm). Vui lòng bấm lại sau 1–2 phút.');
     }
     throw new Error(`Gemini báo lỗi khi lập kịch bản: ${lastErr.slice(0, 300)}`);

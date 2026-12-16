@@ -2,9 +2,10 @@
 // Gọi thẳng Gemini TTS bằng khóa Gemini người dùng tự nhập; khóa chỉ lưu trong trình duyệt của máy đó.
 
 import { findSimilarVoice } from './similarVoices';
+import { pickTtsModels } from './geminiModels';
 
 const KEY_STORAGE = 'tuyentruyenkv3.geminiKey';
-const MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
+const MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.5-flash-tts', 'gemini-2.5-flash-preview-tts'];
 
 export function getBrowserGeminiKey(): string {
   try {
@@ -154,9 +155,10 @@ export async function browserTts(voiceName: string, text: string): Promise<{ url
 
   // Giữ cố định mô hình + giọng đã dùng được cho giọng này, để mọi phân cảnh cùng một giọng
   const lockedCombo = LOCKED.get(voiceName);
+  const models = lockedCombo ? [] : await pickTtsModels(key, MODELS);
   const combos: Array<[string, string]> = lockedCombo
     ? [lockedCombo]
-    : MODELS.flatMap((m) => (voice === fallback ? [[m, voice]] : [[m, voice], [m, fallback]]) as Array<[string, string]>);
+    : models.flatMap((m) => (voice === fallback ? [[m, voice]] : [[m, voice], [m, fallback]]) as Array<[string, string]>);
 
   let last: { status: number; body: any; model?: string } | null = null;
   for (let ci = 0; ci < combos.length; ci++) {
@@ -199,10 +201,11 @@ export async function browserTts(voiceName: string, text: string): Promise<{ url
         };
       }
   // Giữ lỗi hạn mức làm lỗi chính để báo cho người dùng
-      if (!(last?.status === 429 && r.status === 404)) last = { ...r, model };
+      if (!(last && last.status !== 404 && (r.status === 404 || /no longer available/i.test(JSON.stringify(r.body))))) last = { ...r, model };
       if (r.status === 400 && /api key/i.test(JSON.stringify(r.body))) break;
       if (r.status === 401 || r.status === 403) break;
-      if ([404, 429, 500, 503].includes(r.status)) {
+      const gone = /no longer available|not found|not supported/i.test(JSON.stringify(r.body?.error || ''));
+      if ([404, 429, 500, 503].includes(r.status) || gone) {
         // thử mô hình khác (hạn mức tính riêng): bỏ qua các giọng còn lại của mô hình đang lỗi
         while (ci + 1 < combos.length && combos[ci + 1][0] === model && r.status !== 400) ci++;
         continue;
