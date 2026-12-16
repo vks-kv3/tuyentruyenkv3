@@ -22,6 +22,8 @@ export interface RenderJobInput {
   scenes: RenderSceneInput[];
   openingTallSeconds: number;
   tickerSpeed: number;
+  /** Thanh tiêu đề chỉ hiện trong khoảng này (giây) ở đầu bản tin */
+  tickerShowSeconds?: number;
   tickerYOffsetTall: number;
   tickerYOffsetCompact: number;
   bgmEnabled: boolean;
@@ -77,6 +79,7 @@ export async function renderBroadcastMp4(input: RenderJobInput): Promise<{
     scenes,
     openingTallSeconds,
     tickerSpeed,
+    tickerShowSeconds,
     tickerYOffsetTall,
     tickerYOffsetCompact,
     bgmEnabled,
@@ -256,9 +259,12 @@ export async function renderBroadcastMp4(input: RenderJobInput): Promise<{
 
   // 4. Composite persistent broadcast graphics (logo header, diagonal red+blue lower third, scrolling ticker) + mix audio -> final MP4
   const lastScene = scenes[scenes.length - 1];
-  const closingHideTickerTime = lastScene.isClosingScene
+  const closingHideTickerTimeFull = lastScene.isClosingScene
     ? Math.max(openingTallSeconds + 1, totalDurationSec - lastScene.durationSec + 0.35)
     : totalDurationSec;
+  const closingHideTickerTime = tickerShowSeconds
+    ? Math.min(closingHideTickerTimeFull, tickerShowSeconds)
+    : closingHideTickerTimeFull;
 
   const tallEnd = Math.min(openingTallSeconds, closingHideTickerTime);
   const scaleFactor = resolution === '4k' ? 2 : 1;

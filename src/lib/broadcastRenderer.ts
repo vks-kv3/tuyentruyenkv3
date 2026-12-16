@@ -424,6 +424,30 @@ function drawClosingSlate(
   ctx.restore();
 }
 
+const tickerTimingCache = new Map<string, { showSec: number; speed: number }>();
+
+/**
+ * Thanh tiêu đề bản tin chỉ chạy ở đầu bản tin khoảng 9–10 giây (tùy độ dài tiêu đề),
+ * không chạy suốt bản tin. Tốc độ được tăng nếu cần để tiêu đề chạy hết một lượt trong khoảng đó.
+ * Trả về thời gian hiển thị và tốc độ (px/giây ở chuẩn 1080p).
+ */
+export function getTickerTiming(project: BroadcastProject): { showSec: number; speed: number } {
+  const text = (project.tickerText || 'BẢN TIN HOẠT ĐỘNG').trim().toUpperCase();
+  const fs = project.tickerFontSize || 38;
+  const base = project.tickerSpeed || 145;
+  const key = `${text}|${fs}|${base}`;
+  const hit = tickerTimingCache.get(key);
+  if (hit) return hit;
+  const c = document.createElement('canvas').getContext('2d')!;
+  c.font = `700 ${fs}px "Be Vietnam Pro", sans-serif`;
+  const textW = c.measureText(`  ${text}   •   `).width + 20;
+  const travel = 1920 * 0.78 + textW;
+  const showSec = Math.min(10, Math.max(9, travel / base));
+  const result = { showSec: Number(showSec.toFixed(2)), speed: Math.max(base, travel / showSec) };
+  tickerTimingCache.set(key, result);
+  return result;
+}
+
 function measureTickerStrip(
   text: string,
   fontSize1080: number,
@@ -551,16 +575,20 @@ export function renderBroadcastFrame(
 
   // Lower-third sizing (tall in opening seconds, then smoothly compacting)
   const { tallH, compactH } = getLowerThirdHeights(H, style);
-  const tallUntil = project.openingTallSeconds || 5;
+  const tickerTiming = getTickerTiming(project);
+  const tallUntil = Math.min(project.openingTallSeconds || 5, tickerTiming.showSec);
   const isTall = currentTimeSec < tallUntil;
   const barH = isTall ? tallH : compactH;
+  const tickerVisible = currentTimeSec < tickerTiming.showSec;
+  // Khi thanh tiêu đề đã tắt, thẻ tên nhân vật hạ xuống sát mép dưới
+  const tagBaseH = tickerVisible ? barH : Math.round(H * 0.03);
 
   // Person tag if enabled
   if (activeScene.personTag?.show && activeScene.personTag.name && !activeScene.isClosingScene) {
     const tagAlpha = localT < 0.4 ? localT / 0.4 : localT > activeScene.durationSec - 0.4 ? Math.max(0, (activeScene.durationSec - localT) / 0.4) : 1;
     ctx.save();
     ctx.globalAlpha = tagAlpha;
-    drawPersonTag(ctx, W, H, activeScene.personTag.name, activeScene.personTag.title, barH, style);
+    drawPersonTag(ctx, W, H, activeScene.personTag.name, activeScene.personTag.title, tagBaseH, style);
     ctx.restore();
   }
 
@@ -573,18 +601,26 @@ export function renderBroadcastFrame(
     ctx.globalAlpha = fadeIn;
     drawClosingSlate(ctx, W, H, project.unitName, project.closingSubtitle);
     ctx.restore();
-  } else {
+  } else if (tickerVisible) {
+    // Thanh tiêu đề chỉ hiện ở đầu bản tin; 0,5 giây cuối trượt xuống và mờ dần
+    const remain = tickerTiming.showSec - currentTimeSec;
+    const outP = remain < 0.5 ? 1 - remain / 0.5 : 0;
+    ctx.save();
+    ctx.translate(0, outP * barH);
+    ctx.globalAlpha = 1 - outP;
+
     drawBlueBarBg(ctx, W, H, barH, style);
 
     // Scrolling ticker text right-to-left
     const scaleFactor = W / 1920;
     const strip = measureTickerStrip(project.tickerText || 'BẢN TIN HOẠT ĐỘNG', project.tickerFontSize, scaleFactor);
-    const speedPx = (project.tickerSpeed || 145) * scaleFactor;
+    const speedPx = tickerTiming.speed * scaleFactor;
     const tickerX = W - ((currentTimeSec * speedPx + W * 0.22) % (W + strip.width));
     const tickerY = H - barH + (barH - strip.height) / 2 + 2 * scaleFactor;
     ctx.drawImage(strip.canvas, tickerX, tickerY);
 
     drawRedDiagonalCap(ctx, W, H, barH, isTall, style);
+    ctx.restore();
   }
 
   // Persistent Top-Left Logo & Unit Name
@@ -609,6 +645,8 @@ export function generateExportPlates(
 ): {
   tickerYOffsetTall: number;
   tickerYOffsetCompact: number;
+  tickerShowSeconds: number;
+  tickerSpeedEffective: number;
   plates: {
     headerPngBase64: string;
     blueBgTallPngBase64: string;
@@ -668,10 +706,16 @@ export function generateExportPlates(
     drawClosingSlate(ctx, W, H, project.unitName, project.closingSubtitle);
   });
 
+  const tickerTiming = getTickerTiming(project);
   const personTagsBySceneId: Record<string, string> = {};
   let accTime = 0;
   for (const sc of project.scenes) {
-    const barHForScene = accTime < (project.openingTallSeconds || 5) ? tallH : compactH;
+    const barHForScene =
+      accTime >= tickerTiming.showSec
+        ? Math.round(H * 0.03)
+        : accTime < Math.min(project.openingTallSeconds || 5, tickerTiming.showSec)
+        ? tallH
+        : compactH;
     if (sc.personTag?.show && sc.personTag.name && !sc.isClosingScene) {
       personTagsBySceneId[sc.id] = makeLayer((ctx) => {
         drawPersonTag(ctx, W, H, sc.personTag.name, sc.personTag.title, barHForScene, style);
@@ -683,6 +727,8 @@ export function generateExportPlates(
   return {
     tickerYOffsetTall,
     tickerYOffsetCompact,
+    tickerShowSeconds: tickerTiming.showSec,
+    tickerSpeedEffective: tickerTiming.speed,
     plates: {
       headerPngBase64,
       blueBgTallPngBase64,

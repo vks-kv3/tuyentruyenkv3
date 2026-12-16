@@ -24,7 +24,8 @@ const INITIAL_PROJECT: BroadcastProject = {
   tickerFontSize: 38,
   openingTallSeconds: 5,
   lowerThirdStyle: 'diagonal-classic',
-  logoUrl: null,
+  // Logo ngành Kiểm sát nhân dân mặc định (có thể thay bằng logo khác ở bước 01)
+  logoUrl: `${import.meta.env.BASE_URL}logo-vks.png`,
   voiceName: 'Charon',
   bgmVolume: 0.12,
   bgmEnabled: true,

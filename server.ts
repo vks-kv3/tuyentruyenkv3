@@ -614,6 +614,7 @@ NGUYÊN TẮC BẮT BUỘC:
         photos,
         openingTallSeconds,
         tickerSpeed,
+        tickerShowSeconds,
         tickerYOffsetTall,
         tickerYOffsetCompact,
         bgmEnabled,
@@ -634,6 +635,7 @@ NGUYÊN TẮC BẮT BUỘC:
         photos: Array<{ id: string; url: string }>;
         openingTallSeconds: number;
         tickerSpeed: number;
+        tickerShowSeconds?: number;
         tickerYOffsetTall: number;
         tickerYOffsetCompact: number;
         bgmEnabled: boolean;
@@ -690,6 +692,7 @@ NGUYÊN TẮC BẮT BUỘC:
         scenes: renderScenes,
         openingTallSeconds: Math.max(2, Number(openingTallSeconds) || 5),
         tickerSpeed: Math.max(60, Number(tickerSpeed) || 145),
+        tickerShowSeconds: Number(tickerShowSeconds) > 0 ? Number(tickerShowSeconds) : undefined,
         tickerYOffsetTall: Number(tickerYOffsetTall) || 935,
         tickerYOffsetCompact: Number(tickerYOffsetCompact) || 975,
         bgmEnabled: Boolean(bgmEnabled),

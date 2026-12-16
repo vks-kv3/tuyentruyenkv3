@@ -101,6 +101,21 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     audio.play().catch(() => setPlayingOriginal(null));
   };
 
+  // Khi bất kỳ âm thanh nào khác bắt đầu phát (vd. phát bản tin), dừng ngay bản nghe thử để không bị lẫn tiếng
+  useEffect(() => {
+    const onPlay = (e: Event) => {
+      const preview = previewAudioRef.current;
+      if (preview && e.target !== preview && !preview.paused) {
+        preview.pause();
+        preview.currentTime = 0;
+        setPlayingPreviewVoice(null);
+        setPlayingOriginal(null);
+      }
+    };
+    document.addEventListener('play', onPlay, true);
+    return () => document.removeEventListener('play', onPlay, true);
+  }, []);
+
   useEffect(() => {
     hasServer().then((ok) => {
       if (!ok) setNoServer(true);
