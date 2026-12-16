@@ -13,6 +13,7 @@ import { generateNewsroomBgmWav, readWavInfo } from './server/audioUtils.ts';
 import { renderBroadcastMp4, type RenderSceneInput } from './server/ffmpegRenderer.ts';
 import { resolveVoiceCodes, synthesizeToWav, VbeeError } from './server/vbee.ts';
 import { isVbeeVoiceId, VBEE_VOICES } from './src/lib/vbeeVoices.ts';
+import { findSimilarVoice } from './src/lib/similarVoices.ts';
 
 dotenv.config();
 
@@ -134,6 +135,48 @@ function publicBaseUrl(req: express.Request): string {
   if (fromEnv && /^https?:\/\//.test(fromEnv)) return fromEnv.replace(/\/+$/, '');
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
   return `${proto}://${req.get('host')}`;
+}
+
+const DEFAULT_ANCHOR_STYLE =
+  'Phát thanh viên thời sự truyền hình Việt Nam, giọng nam trung trầm, ấm áp, trang trọng, truyền cảm, phát âm chuẩn tiếng Việt, tốc độ đọc vừa phải khoảng 135 từ mỗi phút, ngắt nghỉ tự nhiên theo dấu câu.';
+const GEMINI_BASE_VOICES = ['Charon', 'Fenrir', 'Orus', 'Kore'];
+
+/** Chọn giọng Gemini + phong cách đọc từ voiceName (giọng gốc Gemini hoặc giọng "tương tự" mau:*). */
+function resolveGeminiVoice(voiceName: unknown): { key: string; voice: string; fallback: string; style: string } {
+  const similar = findSimilarVoice(voiceName);
+  if (similar) {
+    return { key: similar.id, voice: similar.geminiVoice, fallback: similar.fallbackVoice, style: similar.style };
+  }
+  const v = GEMINI_BASE_VOICES.includes(String(voiceName)) ? String(voiceName) : 'Charon';
+  return { key: v, voice: v, fallback: v, style: DEFAULT_ANCHOR_STYLE };
+}
+
+/** Gọi Gemini TTS, trả về dữ liệu âm thanh base64. Nếu mô hình không nhận giọng đã chọn thì dùng giọng dự phòng. */
+async function geminiSpeak(text: string, voiceName: unknown): Promise<string | undefined> {
+  const ai = getGenAIClient();
+  const cfg = resolveGeminiVoice(voiceName);
+  const call = (voice: string) =>
+    withRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [{ role: 'user', parts: [{ text: text.trim(), speechMetadata: { style: cfg.style } }] }],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+        },
+      } as Parameters<typeof ai.models.generateContent>[0])
+    );
+  let response: GenerateContentResponse;
+  try {
+    response = await call(cfg.voice);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const authError = msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED') || msg.includes('RESOURCE_EXHAUSTED');
+    if (cfg.voice === cfg.fallback || authError) throw err;
+    console.warn(`Giọng ${cfg.voice} không dùng được, chuyển sang ${cfg.fallback}:`, msg);
+    response = await call(cfg.fallback);
+  }
+  return response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
 }
 
 const upload = multer({
@@ -451,40 +494,8 @@ NGUYÊN TẮC BẮT BUỘC:
         return;
       }
 
-      const ai = getGenAIClient();
-      const selectedVoice = ['Charon', 'Fenrir', 'Orus', 'Kore'].includes(String(voiceName))
-        ? String(voiceName)
-        : 'Charon';
-
-      const response = await withRetry(() =>
-        ai.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: text.trim(),
-                  speechMetadata: {
-                    style:
-                      'Phát thanh viên thời sự truyền hình Việt Nam, giọng nam trung trầm, ấm áp, trang trọng, truyền cảm, phát âm chuẩn tiếng Việt, tốc độ đọc vừa phải khoảng 135 từ mỗi phút, ngắt nghỉ tự nhiên theo dấu câu.',
-                  },
-                },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: selectedVoice },
-              },
-            },
-          },
-        })
-      );
-
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const selectedVoice = resolveGeminiVoice(voiceName).key;
+      const base64Audio = await geminiSpeak(text, voiceName);
       if (!base64Audio) {
         res.status(500).json({ error: 'Gemini TTS không trả về dữ liệu âm thanh.' });
         return;
@@ -520,16 +531,14 @@ NGUYÊN TẮC BẮT BUỘC:
         sampleText?: string;
       };
 
-      const selectedVoice = ['Charon', 'Fenrir', 'Orus', 'Kore'].includes(String(voiceName))
-        ? String(voiceName)
-        : 'Charon';
+      const selectedVoice = resolveGeminiVoice(voiceName).key;
 
       const textToSpeak =
         (sampleText && sampleText.trim()) ||
         'Bản tin hoạt động của Viện Kiểm sát nhân dân Khu vực 3, tỉnh Quảng Trị. Tiếp tục nâng cao chất lượng công tác thực hành quyền công tố và kiểm sát hoạt động tư pháp.';
 
       const hash = crypto.createHash('md5').update(`${selectedVoice}:${textToSpeak}`).digest('hex').slice(0, 10);
-      const filename = `preview_${selectedVoice}_${hash}.wav`;
+      const filename = `preview_${selectedVoice.replace(/[^a-zA-Z0-9-]/g, '_')}_${hash}.wav`;
       const outPath = path.join(AUDIO_DIR, filename);
 
       if (fs.existsSync(outPath)) {
@@ -542,36 +551,7 @@ NGUYÊN TẮC BẮT BUỘC:
         return;
       }
 
-      const ai = getGenAIClient();
-      const response = await withRetry(() =>
-        ai.models.generateContent({
-          model: 'gemini-3.8-flash-lite-tts',
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: textToSpeak,
-                  speechMetadata: {
-                    style:
-                      'Phát thanh viên thời sự truyền hình Việt Nam, giọng nam trung trầm, ấm áp, trang trọng, truyền cảm, phát âm chuẩn tiếng Việt, tốc độ đọc vừa phải khoảng 135 từ mỗi phút, ngắt nghỉ tự nhiên theo dấu câu.',
-                  },
-                },
-              ],
-            },
-          ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: selectedVoice },
-              },
-            },
-          },
-        })
-      );
-
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const base64Audio = await geminiSpeak(textToSpeak, voiceName);
       if (!base64Audio) {
         res.status(500).json({ error: 'Gemini TTS không trả về dữ liệu âm thanh mẫu.' });
         return;

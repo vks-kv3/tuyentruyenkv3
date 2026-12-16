@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Mic, Music, Play, RefreshCw, Square, Volume2 } from 'lucide-react';
 import type { BroadcastProject, StoryboardScene, VoiceOption } from '../types/broadcast';
 import { VBEE_VOICES } from '../lib/vbeeVoices';
+import { SIMILAR_VOICES } from '../lib/similarVoices';
 
 interface VoiceAudioPanelProps {
   project: BroadcastProject;
@@ -14,14 +15,41 @@ interface VoiceAudioPanelProps {
 const DEFAULT_SAMPLE_TEXT =
   'Bản tin hoạt động của Viện Kiểm sát nhân dân Khu vực 3, tỉnh Quảng Trị. Tiếp tục nâng cao chất lượng công tác thực hành quyền công tố và kiểm sát hoạt động tư pháp.';
 
-const VOICE_OPTIONS: Array<{ id: VoiceOption; label: string; desc: string; sampleUrl?: string }> = [
-  { id: 'Charon', label: 'Charon — Nam trung trầm, trang trọng', desc: 'Phù hợp bản tin thời sự chính thống' },
-  { id: 'Fenrir', label: 'Fenrir — Nam trầm, đĩnh đạc', desc: 'Chất giọng dày, nghiêm trang hội nghị' },
-  { id: 'Orus', label: 'Orus — Nam ấm áp, truyền cảm', desc: 'Nhịp đọc mạch lạc, gần gũi' },
-  { id: 'Kore', label: 'Kore — Nữ phát thanh viên chuẩn mực', desc: 'Tùy chọn giọng nữ truyền hình' },
+type VoiceGroup = 'gemini' | 'similar' | 'vbee';
+
+const VOICE_GROUPS: Array<{ id: VoiceGroup; title: string; note: string }> = [
+  { id: 'gemini', title: 'Giọng Gemini', note: 'Dùng khóa Gemini sẵn có' },
+  {
+    id: 'similar',
+    title: 'Giọng tương tự mẫu tin tức miền Bắc',
+    note: 'Gemini đọc theo phong cách từng giọng mẫu · không cần tài khoản Vbee',
+  },
+  { id: 'vbee', title: 'Giọng gốc Vbee', note: 'Cần tài khoản Vbee (VBEE_APP_ID, VBEE_TOKEN)' },
+];
+
+const VOICE_OPTIONS: Array<{
+  id: VoiceOption;
+  group: VoiceGroup;
+  label: string;
+  desc: string;
+  sampleUrl?: string;
+  originalUrl?: string;
+}> = [
+  { id: 'Charon', group: 'gemini', label: 'Charon — Nam trung trầm, trang trọng', desc: 'Phù hợp bản tin thời sự chính thống' },
+  { id: 'Fenrir', group: 'gemini', label: 'Fenrir — Nam trầm, đĩnh đạc', desc: 'Chất giọng dày, nghiêm trang hội nghị' },
+  { id: 'Orus', group: 'gemini', label: 'Orus — Nam ấm áp, truyền cảm', desc: 'Nhịp đọc mạch lạc, gần gũi' },
+  { id: 'Kore', group: 'gemini', label: 'Kore — Nữ phát thanh viên chuẩn mực', desc: 'Tùy chọn giọng nữ truyền hình' },
   // Giọng tin tức miền Bắc của Vbee: nghe thử bằng file mẫu có sẵn, tạo giọng thật qua API Vbee
+  ...SIMILAR_VOICES.map((v) => ({
+    id: v.id,
+    group: 'similar' as const,
+    label: `Tương tự ${v.name}`,
+    desc: v.desc,
+    originalUrl: `${import.meta.env.BASE_URL}voices/${v.slug}.m4a`,
+  })),
   ...VBEE_VOICES.map((v) => ({
     id: v.id,
+    group: 'vbee' as const,
     label: `Vbee — ${v.name}`,
     desc: 'Giọng tin tức miền Bắc (Vbee) · nghe thử bằng file mẫu',
     sampleUrl: `${import.meta.env.BASE_URL}voices/${v.slug}.m4a`,
@@ -48,6 +76,24 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   const [playingPreviewVoice, setPlayingPreviewVoice] = useState<VoiceOption | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [vbeeStatus, setVbeeStatus] = useState<VbeeStatus | null>(null);
+  const [playingOriginal, setPlayingOriginal] = useState<string | null>(null);
+
+  const handlePlayOriginal = (id: string, url: string) => {
+    const audio = previewAudioRef.current;
+    if (!audio) return;
+    if (playingOriginal === id) {
+      audio.pause();
+      audio.currentTime = 0;
+      setPlayingOriginal(null);
+      return;
+    }
+    audio.pause();
+    setPlayingPreviewVoice(null);
+    audio.src = url;
+    audio.currentTime = 0;
+    setPlayingOriginal(id);
+    audio.play().catch(() => setPlayingOriginal(null));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -94,6 +140,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     if (previewAudioRef.current) {
       previewAudioRef.current.pause();
       setPlayingPreviewVoice(null);
+      setPlayingOriginal(null);
     }
 
     const option = VOICE_OPTIONS.find((o) => o.id === voiceId);
@@ -247,8 +294,14 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
       {/* Voice & BGM Settings */}
       <audio
         ref={previewAudioRef}
-        onEnded={() => setPlayingPreviewVoice(null)}
-        onError={() => setPlayingPreviewVoice(null)}
+        onEnded={() => {
+          setPlayingPreviewVoice(null);
+          setPlayingOriginal(null);
+        }}
+        onError={() => {
+          setPlayingPreviewVoice(null);
+          setPlayingOriginal(null);
+        }}
       />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <section className="bg-[#0F172A] border border-slate-800 rounded-xl p-5 space-y-4">
@@ -272,8 +325,14 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
             />
           </div>
 
+          {VOICE_GROUPS.map((g) => (
+          <div key={g.id} className="space-y-2">
+            <div className="flex items-baseline justify-between gap-2 pt-1">
+              <h4 className="text-xs font-semibold text-slate-200">{g.title}</h4>
+              <span className="text-[11px] text-slate-500 text-right">{g.note}</span>
+            </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {VOICE_OPTIONS.map((v) => {
+            {VOICE_OPTIONS.filter((v) => v.group === g.id).map((v) => {
               const active = project.voiceName === v.id;
               const isLoading = loadingPreviewVoice === v.id;
               const isPlaying = playingPreviewVoice === v.id;
@@ -306,6 +365,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
                     <span className={`text-[11px] font-medium ${active ? 'text-blue-300' : 'text-slate-500'}`}>
                       {active ? 'Đang chọn' : 'Nhấn thẻ để chọn'}
                     </span>
+                    <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -336,11 +396,36 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
                         </>
                       )}
                     </button>
+                    {v.originalUrl && (
+                      <button
+                        type="button"
+                        title="Nghe file mẫu gốc để so sánh"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePlayOriginal(v.id, v.originalUrl as string);
+                        }}
+                        className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          playingOriginal === v.id
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                            : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border border-slate-800'
+                        }`}
+                      >
+                        {playingOriginal === v.id ? (
+                          <Square className="w-3 h-3 fill-current" />
+                        ) : (
+                          <Volume2 className="w-3 h-3" />
+                        )}
+                        <span>Mẫu gốc</span>
+                      </button>
+                    )}
+                    </div>
                   </div>
                 </div>
               );
             })}
           </div>
+          </div>
+          ))}
 
           <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1">
             <input
