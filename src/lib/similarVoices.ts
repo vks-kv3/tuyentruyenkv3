@@ -138,3 +138,28 @@ export const SIMILAR_VOICES: SimilarVoice[] = [
 export function findSimilarVoice(id: unknown): SimilarVoice | undefined {
   return typeof id === 'string' ? SIMILAR_VOICES.find((v) => v.id === id) : undefined;
 }
+
+// Chỉ đạo giọng ngắn gọn cho Gemini 3.8 (ô speech_metadata.style). Tài liệu khuyên viết ngắn:
+// mô tả dài làm giọng bị trôi. Tốc độ không ghi ở đây vì phần mềm tự chỉnh theo mức đã chọn.
+const ANCHOR = 'professional Vietnamese TV news anchor, standard Hanoi accent';
+const DELIVERY: Record<string, string> = {
+  Charon: 'authoritative, fluent, brisk',
+  Fenrir: 'deep, dignified, confident, brisk',
+  Orus: 'warm, engaging, fluent, brisk',
+  Kore: 'clear, poised, confident, brisk',
+  'mau:bien-tap-vien-le-van': 'formal, clear, poised',
+  'mau:btv-minh-yen': 'bright, expressive intonation, fluent',
+  'mau:dieu-huong': 'soft, smooth, flowing',
+  'mau:tin-daily-nu': 'fresh, youthful, friendly',
+  'mau:bo-un-tin-tuc': 'lively, energetic, fast',
+  'mau:nam-dua-tin-hot': 'urgent breaking news, energetic, fast',
+  'mau:khanh-doc-tin': 'warm, calm, mature',
+  'mau:tuan-anh-news': 'confident, natural intonation, fluent',
+  'mau:tuan-ha-noi': 'warm, informative, fluent',
+  'mau:nguyen-anh-ttcudv': 'deep, even, solemn, official',
+  'mau:mr-cu': 'deep, strong, emphatic, fast',
+};
+
+export function voiceDelivery(id: string): string {
+  return `${ANCHOR}, ${DELIVERY[id] || DELIVERY.Charon}`;
+}

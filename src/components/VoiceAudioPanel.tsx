@@ -3,7 +3,14 @@ import { Loader2, Mic, Music, Play, RefreshCw, Square, Volume2 } from 'lucide-re
 import type { BroadcastProject, StoryboardScene, VoiceOption } from '../types/broadcast';
 import { VBEE_VOICES } from '../lib/vbeeVoices';
 import { SIMILAR_VOICES } from '../lib/similarVoices';
-import { browserPreviewVoice, browserTts, getBrowserGeminiKey, setBrowserGeminiKey } from '../lib/browserTts';
+import {
+  browserPreviewVoice,
+  browserTts,
+  browserTtsBulletin,
+  getBrowserGeminiKey,
+  respeedClips,
+  setBrowserGeminiKey,
+} from '../lib/browserTts';
 import { hasServer, localBgmUrl } from '../lib/serverless';
 
 interface VoiceAudioPanelProps {
@@ -16,6 +23,13 @@ interface VoiceAudioPanelProps {
 
 const DEFAULT_SAMPLE_TEXT =
   'Bản tin hoạt động của Viện Kiểm sát nhân dân Khu vực 3, tỉnh Quảng Trị. Tiếp tục nâng cao chất lượng công tác thực hành quyền công tố và kiểm sát hoạt động tư pháp.';
+
+const SPEEDS: Array<{ spm: number; label: string }> = [
+  { spm: 235, label: 'Chậm' },
+  { spm: 265, label: 'Vừa' },
+  { spm: 290, label: 'Nhanh' },
+  { spm: 315, label: 'Rất nhanh' },
+];
 
 type VoiceGroup = 'gemini' | 'similar' | 'vbee';
 
@@ -197,7 +211,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     }
 
     const option = VOICE_OPTIONS.find((o) => o.id === voiceId);
-    const cacheKey = `${voiceId}::${sampleText.trim()}`;
+    const cacheKey = `${voiceId}::${project.voiceSpeed}::${sampleText.trim()}`;
     let audioUrl = option?.sampleUrl || previewCache[cacheKey];
 
     if (!audioUrl) {
@@ -236,7 +250,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
             setShowKeyBox(true);
             return;
           }
-          audioUrl = await browserPreviewVoice(voiceId, textToSpeak);
+          audioUrl = await browserPreviewVoice(voiceId, textToSpeak, project.voiceSpeed);
         }
         const url = audioUrl as string;
         setPreviewCache((prev) => ({ ...prev, [cacheKey]: url }));
@@ -259,18 +273,47 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     }
   };
 
+  /** Trang không có máy chủ: kiểm tra đủ điều kiện tạo giọng trên trình duyệt. */
+  const ensureBrowserTts = () => {
+    setNoServer(true);
+    if (project.voiceName.startsWith('vbee:')) {
+      throw new Error('Giọng gốc Vbee cần chạy trên máy chủ. Trên trang này hãy chọn giọng trong nhóm "Giọng tương tự" hoặc "Giọng Gemini".');
+    }
+    if (!getBrowserGeminiKey()) {
+      setShowKeyBox(true);
+      throw new Error('Cần nhập khóa Gemini (ô màu vàng ở mục chọn giọng) để tạo giọng đọc trên trình duyệt.');
+    }
+  };
+
+  const applyClip = (scene: StoryboardScene, audioUrl: string, durationSec: number) => {
+    const patch: Partial<StoryboardScene> = {
+      audioUrl,
+      audioDurationSec: durationSec,
+      audioVoice: project.voiceName,
+    };
+    if (autoSyncDuration && durationSec > 0) {
+      // Pad slightly (0.8s) for clean transition breathing room, minimum 4.0s
+      patch.durationSec = Number(Math.max(4, durationSec + 0.8).toFixed(1));
+    }
+    onUpdateScene(scene.id, patch);
+  };
+
+  const handleChangeSpeed = (spm: number) => {
+    onUpdateProject({ voiceSpeed: spm });
+    const voiced = project.scenes.filter((s) => s.audioUrl);
+    respeedClips(voiced.map((s) => s.audioUrl as string), spm).forEach((clip, i) => {
+      if (!clip) return;
+      const patch: Partial<StoryboardScene> = { audioUrl: clip.url, audioDurationSec: clip.durationSec };
+      if (autoSyncDuration) patch.durationSec = Number(Math.max(4, clip.durationSec + 0.8).toFixed(1));
+      onUpdateScene(voiced[i].id, patch);
+    });
+  };
+
   const generateSingleTts = async (scene: StoryboardScene): Promise<void> => {
     let data: { audioUrl: string; durationSec: number };
     if (!(await hasServer())) {
-      setNoServer(true);
-      if (project.voiceName.startsWith('vbee:')) {
-        throw new Error('Giọng gốc Vbee cần chạy trên máy chủ. Trên trang này hãy chọn giọng trong nhóm "Giọng tương tự" hoặc "Giọng Gemini".');
-      }
-      if (!getBrowserGeminiKey()) {
-        setShowKeyBox(true);
-        throw new Error('Cần nhập khóa Gemini (ô màu vàng ở mục chọn giọng) để tạo giọng đọc trên trình duyệt.');
-      }
-      const r = await browserTts(project.voiceName, scene.narration);
+      ensureBrowserTts();
+      const r = await browserTts(project.voiceName, scene.narration, project.voiceSpeed);
       data = { audioUrl: r.url, durationSec: r.durationSec };
     } else {
       const res = await fetch('/api/generate-tts', {
@@ -288,17 +331,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
       }
     }
 
-    const patch: Partial<StoryboardScene> = {
-      audioUrl: data.audioUrl,
-      audioDurationSec: data.durationSec,
-    };
-
-    if (autoSyncDuration && data.durationSec > 0) {
-      // Pad slightly (0.8s) for clean transition breathing room, minimum 4.0s
-      patch.durationSec = Number(Math.max(4, data.durationSec + 0.8).toFixed(1));
-    }
-
-    onUpdateScene(scene.id, patch);
+    applyClip(scene, data.audioUrl, data.durationSec);
   };
 
   const handleGenerateAll = async () => {
@@ -318,7 +351,26 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     const failed: string[] = [];
     let lastErr = '';
     try {
-      for (let i = 0; i < validScenes.length; i++) {
+      if (!(await hasServer())) {
+        // Đọc cả bản tin một lượt để mọi cảnh cùng một chất giọng, nhịp đọc
+        let done = 0;
+        try {
+          ensureBrowserTts();
+          await browserTtsBulletin(
+            project.voiceName,
+            validScenes.map((s) => s.narration),
+            project.voiceSpeed,
+            (i, c) => {
+              done = i + 1;
+              setBatchProgress({ current: done, total: validScenes.length });
+              applyClip(validScenes[i], c.url, c.durationSec);
+            }
+          );
+        } catch (err: unknown) {
+          lastErr = err instanceof Error ? err.message : 'Lỗi khi tạo giọng đọc.';
+          failed.push(...validScenes.slice(done).map((s) => `cảnh ${s.sceneIndex}`));
+        }
+      } else for (let i = 0; i < validScenes.length; i++) {
         setBatchProgress({ current: i + 1, total: validScenes.length });
         setGeneratingSceneId(validScenes[i].id);
         try {
@@ -359,6 +411,8 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     }
   };
 
+  // Các cảnh đã tạo bằng giọng khác với giọng đang chọn
+  const otherVoiceScenes = project.scenes.filter((s) => s.audioUrl && s.audioVoice && s.audioVoice !== project.voiceName);
   const voicedCount = project.scenes.filter((s) => Boolean(s.audioUrl)).length;
 
   return (
@@ -374,7 +428,7 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
             <span className="font-mono-tabular text-slate-200">
               {voicedCount}/{project.scenes.length}
             </span>{' '}
-            phân cảnh · Tốc độ chuẩn 130–145 từ/phút
+            phân cảnh · Cả bản tin được đọc trong một lượt để đồng nhất giọng
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -424,6 +478,13 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
         </div>
       )}
 
+      {otherVoiceScenes.length > 0 && !batchProgress && (
+        <div className="rounded-lg px-3 py-2.5 text-xs leading-relaxed border bg-amber-500/10 border-amber-500/40 text-amber-100">
+          {otherVoiceScenes.map((s) => `Cảnh ${s.sceneIndex}`).join(', ')} đang dùng giọng khác với giọng vừa chọn. Bấm
+          "Tạo toàn bộ giọng đọc bản tin" để cả bản tin cùng một giọng.
+        </div>
+      )}
+
       {/* Voice & BGM Settings */}
       <audio
         ref={previewAudioRef}
@@ -457,6 +518,34 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
               className="w-full rounded-lg bg-[#0B1120] border border-slate-800 px-3 py-2 text-xs text-slate-200 leading-relaxed focus:outline-none focus:border-blue-500"
             />
           </div>
+
+          {noServer && (
+            <div>
+              <div className="text-xs text-slate-400 mb-1.5">
+                Tốc độ đọc (đổi được ngay, không cần tạo lại giọng)
+              </div>
+              <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Tốc độ đọc">
+                {SPEEDS.map((sp) => (
+                  <button
+                    key={sp.spm}
+                    type="button"
+                    role="radio"
+                    aria-checked={project.voiceSpeed === sp.spm}
+                    disabled={Boolean(batchProgress || generatingSceneId)}
+                    onClick={() => handleChangeSpeed(sp.spm)}
+                    className={`rounded-lg border px-2 py-2 text-xs font-medium transition-colors disabled:opacity-50 ${
+                      project.voiceSpeed === sp.spm
+                        ? 'bg-blue-950/50 border-blue-500 text-white'
+                        : 'bg-[#0B1120] border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {sp.label}
+                    <span className="block text-[10px] text-slate-400">{sp.spm} tiếng/phút</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {(showKeyBox || (noServer && getBrowserGeminiKey())) && (
             <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">

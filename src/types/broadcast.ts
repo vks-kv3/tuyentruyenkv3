@@ -45,6 +45,8 @@ export interface StoryboardScene {
   };
   audioUrl?: string;
   audioDurationSec?: number;
+  /** Giọng đã dùng để tạo âm thanh của cảnh này */
+  audioVoice?: VoiceOption;
   isClosingScene?: boolean;
 }
 
@@ -58,6 +60,8 @@ export interface BroadcastProject {
   lowerThirdStyle: LowerThirdStyle;
   logoUrl: string | null;
   voiceName: VoiceOption;
+  /** Tốc độ đọc, tính bằng tiếng (âm tiết) mỗi phút */
+  voiceSpeed: number;
   bgmVolume: number;
   bgmEnabled: boolean;
   resolution: ExportResolution;

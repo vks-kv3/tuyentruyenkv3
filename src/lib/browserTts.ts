@@ -1,11 +1,13 @@
 // Nghe thử giọng ngay trên trình duyệt khi không có máy chủ (ví dụ trang GitHub Pages).
 // Gọi thẳng Gemini TTS bằng khóa Gemini người dùng tự nhập; khóa chỉ lưu trong trình duyệt của máy đó.
 
-import { findSimilarVoice } from './similarVoices';
+import { voiceDelivery, findSimilarVoice } from './similarVoices';
 import { pickTtsModels } from './geminiModels';
+import { changeTempo, countSyllables, levelVoice, splitTake, tempoFor, tightenPauses, type Pcm } from './voiceDsp';
 
 const KEY_STORAGE = 'tuyentruyenkv3.geminiKey';
-const MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.5-flash-tts', 'gemini-2.5-flash-preview-tts'];
+// Bản đầy đủ cho chất giọng tốt nhất; bản lite chỉ dùng khi bản đầy đủ hết hạn mức hoặc không có
+const MODELS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview'];
 
 export function getBrowserGeminiKey(): string {
   try {
@@ -74,58 +76,92 @@ function wavPcm(b: Uint8Array): { pcm: Int16Array; rate: number } {
   return { pcm: new Int16Array(b.slice(44, 44 + ((b.length - 44) & ~1)).buffer), rate };
 }
 
-/**
- * Làm đều giọng giữa các phân cảnh: cắt khoảng lặng thừa ở đầu/cuối (giữ 0,12 giây)
- * và đưa âm lượng về cùng mức (RMS khoảng -18 dBFS, không để vượt đỉnh).
- */
-function normalizeVoice(pcm: Int16Array, rate: number): Int16Array {
-  if (pcm.length === 0) return pcm;
-  const thr = 600;
-  let a = 0;
-  while (a < pcm.length && Math.abs(pcm[a]) < thr) a++;
-  let z = pcm.length - 1;
-  while (z > a && Math.abs(pcm[z]) < thr) z--;
-  const pad = Math.round(rate * 0.12);
-  const s = Math.max(0, a - pad);
-  const e = Math.min(pcm.length, z + pad);
-  const seg = pcm.slice(s, e > s ? e : pcm.length);
-  let sum = 0;
-  let peak = 1;
-  for (let i = 0; i < seg.length; i++) {
-    const x = seg[i];
-    sum += x * x;
-    const ax = Math.abs(x);
-    if (ax > peak) peak = ax;
-  }
-  const rms = Math.sqrt(sum / seg.length) || 1;
-  const target = 32767 * Math.pow(10, -18 / 20);
-  const gain = Math.min(target / rms, (32767 * 0.94) / peak);
-  for (let i = 0; i < seg.length; i++) seg[i] = Math.max(-32768, Math.min(32767, Math.round(seg[i] * gain)));
-  return seg;
+export interface VoiceClip {
+  url: string;
+  durationSec: number;
 }
 
-function wavDurationSec(b: Uint8Array): number {
-  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  const channels = v.getUint16(22, true) || 1;
-  const rate = v.getUint32(24, true) || 24000;
-  const bits = v.getUint16(34, true) || 16;
-  let off = 12;
-  while (off + 8 <= b.length) {
-    const id = String.fromCharCode(b[off], b[off + 1], b[off + 2], b[off + 3]);
-    const size = v.getUint32(off + 4, true);
-    if (id === 'data') return Math.min(size, b.length - off - 8) / (rate * channels * (bits / 8));
-    off += 8 + size + (size % 2);
+/** Bản đọc gốc (chưa chỉnh tốc độ) của từng âm thanh đã tạo, để đổi tốc độ mà không phải tạo lại. */
+const ORIGINALS = new Map<string, { raw: Pcm; text: string; groupId: number }>();
+let groupSeq = 0;
+
+/** Xử lý các đoạn cùng một lượt đọc với chung một hệ số tốc độ, trả âm thanh phát được. */
+function finishClips(raws: Pcm[], texts: string[], spm: number, groupId: number): VoiceClip[] {
+  const tight = raws.map((r) => tightenPauses(r));
+  const factor = tempoFor(tight, texts, spm);
+  return tight.map((t, i) => {
+    const { pcm, rate } = levelVoice(changeTempo(t, factor));
+    const wav = pcmToWav(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength), rate);
+    const url = URL.createObjectURL(new Blob([wav as BlobPart], { type: 'audio/wav' }));
+    ORIGINALS.set(url, { raw: raws[i], text: texts[i], groupId });
+    return { url, durationSec: Number((pcm.length / rate).toFixed(2)) };
+  });
+}
+
+/** Đổi tốc độ các âm thanh đã tạo (không gọi lại Gemini). Âm thanh không có bản gốc thì trả null. */
+export function respeedClips(urls: string[], spm: number): Array<VoiceClip | null> {
+  const out: Array<VoiceClip | null> = urls.map(() => null);
+  const groups = new Map<number, number[]>();
+  urls.forEach((u, i) => {
+    const o = ORIGINALS.get(u);
+    if (o) groups.set(o.groupId, [...(groups.get(o.groupId) || []), i]);
+  });
+  for (const [groupId, idx] of groups) {
+    const items = idx.map((i) => ORIGINALS.get(urls[i])!);
+    finishClips(items.map((o) => o.raw), items.map((o) => o.text), spm, groupId).forEach((c, j) => {
+      out[idx[j]] = c;
+    });
   }
-  return (b.length - 44) / (rate * channels * (bits / 8));
+  return out;
 }
 
 /** Tạo âm thanh nghe thử, trả về URL blob phát được ngay. */
-export async function browserPreviewVoice(voiceName: string, text: string): Promise<string> {
-  return (await browserTts(voiceName, text)).url;
+export async function browserPreviewVoice(voiceName: string, text: string, spm: number): Promise<string> {
+  return (await browserTts(voiceName, text, spm)).url;
 }
 
-/** Đọc `text` bằng Gemini TTS ngay trên trình duyệt; trả blob URL (WAV) và thời lượng. */
-export async function browserTts(voiceName: string, text: string): Promise<{ url: string; durationSec: number }> {
+/** Đọc một đoạn lời dẫn bằng Gemini TTS ngay trên trình duyệt. */
+export async function browserTts(voiceName: string, text: string, spm: number): Promise<VoiceClip> {
+  const raw = await speak(voiceName, [text]);
+  return finishClips([raw], [text], spm, ++groupSeq)[0];
+}
+
+/**
+ * Đọc cả bản tin trong một lượt rồi tách theo phân cảnh, để mọi cảnh cùng một chất giọng và nhịp đọc.
+ * Bản tin dài được chia thành vài lượt. Lượt nào không tách được chắc chắn thì đọc riêng từng cảnh.
+ */
+export async function browserTtsBulletin(
+  voiceName: string,
+  texts: string[],
+  spm: number,
+  onClip: (index: number, clip: VoiceClip) => void
+): Promise<void> {
+  const MAX_SYLLABLES = 450; // khoảng 2 phút đọc; dài hơn nữa giọng dễ bị trôi
+  const batches: string[][] = [];
+  let size = Infinity;
+  for (const t of texts) {
+    const n = countSyllables(t);
+    if (size + n > MAX_SYLLABLES) {
+      batches.push([]);
+      size = 0;
+    }
+    batches[batches.length - 1].push(t);
+    size += n;
+  }
+  let done = 0;
+  for (const batch of batches) {
+    const parts = splitTake(await speak(voiceName, batch), batch);
+    if (parts) {
+      for (const c of finishClips(parts, batch, spm, ++groupSeq)) onClip(done++, c);
+    } else {
+      console.warn('Không tách được lượt đọc theo phân cảnh, chuyển sang đọc riêng từng cảnh.');
+      for (const t of batch) onClip(done++, await browserTts(voiceName, t, spm));
+    }
+  }
+}
+
+/** Gọi Gemini TTS đọc các đoạn liền nhau trong một lượt; trả âm thanh gốc chưa xử lý. */
+async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
   const key = getBrowserGeminiKey();
   if (!key) throw new Error('Chưa nhập khóa Gemini.');
 
@@ -133,22 +169,37 @@ export async function browserTts(voiceName: string, text: string): Promise<{ url
   const voice = similar ? similar.geminiVoice : voiceName;
   const fallback = similar ? similar.fallbackVoice : voiceName;
 
-  // Chỉ gửi đúng lời dẫn (không kèm câu hướng dẫn) để Gemini không đọc nhầm phần hướng dẫn thành tiếng
-  const call = async (model: string, v: string) => {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: text.trim() }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v } } },
+  const lines = texts.map((t) => t.replace(/[<>]/g, ' ').trim());
+  // Dòng 3.8 trở lên có ô riêng cho phong cách đọc và thẻ nghỉ, không bị đọc thành tiếng.
+  // Dòng cũ hơn chỉ nhận đúng lời dẫn, vì kèm hướng dẫn thì dễ bị đọc lẫn vào bản tin.
+  const post = (model: string, v: string, directed: boolean) =>
+    fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              directed
+                ? { text: lines.join('\n<long pause>\n'), speechMetadata: { style: voiceDelivery(voiceName) } }
+                : { text: lines.join('\n\n') },
+            ],
           },
-        }),
-      }
-    );
+        ],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v } } },
+        },
+      }),
+    });
+  const call = async (model: string, v: string) => {
+    const directed = Number(/gemini-(\d+(?:\.\d+)?)/.exec(model)?.[1] || 0) >= 3.8;
+    let res = await post(model, v, directed);
+    if (directed && res.status === 400) {
+      const msg = await res.clone().text();
+      if (/speech_?metadata/i.test(msg)) res = await post(model, v, false);
+    }
     const body = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, body };
   };
@@ -183,24 +234,11 @@ export async function browserTts(voiceName: string, text: string): Promise<{ url
         LOCKED.set(voiceName, [model, v]);
         const bytes = Uint8Array.from(atob(inline.data), (c) => c.charCodeAt(0));
         const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
-        let pcm: Int16Array;
-        let rate: number;
-        if (isWav) {
-          const info = wavPcm(bytes);
-          pcm = info.pcm;
-          rate = info.rate;
-        } else {
-          rate = Number(/rate=(\d+)/.exec(inline.mimeType || '')?.[1] || 24000);
-          pcm = new Int16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + (bytes.byteLength & ~1)));
-        }
-        const cleaned = normalizeVoice(pcm, rate);
-        const wav = pcmToWav(new Uint8Array(cleaned.buffer, cleaned.byteOffset, cleaned.byteLength), rate);
-        return {
-          url: URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })),
-          durationSec: Number((cleaned.length / rate).toFixed(2)),
-        };
+        if (isWav) return wavPcm(bytes);
+        const rate = Number(/rate=(\d+)/.exec(inline.mimeType || '')?.[1] || 24000);
+        return { pcm: new Int16Array(bytes.buffer.slice(0, bytes.byteLength & ~1)), rate };
       }
-  // Giữ lỗi hạn mức làm lỗi chính để báo cho người dùng
+      // Giữ lỗi hạn mức làm lỗi chính để báo cho người dùng
       if (!(last && last.status !== 404 && (r.status === 404 || /no longer available/i.test(JSON.stringify(r.body))))) last = { ...r, model };
       if (r.status === 400 && /api key/i.test(JSON.stringify(r.body))) break;
       if (r.status === 401 || r.status === 403) break;

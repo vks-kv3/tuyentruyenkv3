@@ -158,7 +158,7 @@ async function geminiSpeak(text: string, voiceName: unknown): Promise<string | u
   const call = (voice: string) =>
     withRetry(() =>
       ai.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
+        model: 'gemini-3.8-flash-tts',
         contents: [{ role: 'user', parts: [{ text: text.trim(), speechMetadata: { style: cfg.style } }] }],
         config: {
           responseModalities: ['AUDIO'],
@@ -460,7 +460,7 @@ NGUYÊN TẮC BẮT BUỘC:
     }
   });
 
-  // 3. Generate Vietnamese Broadcast News Anchor TTS via gemini-3.8-flash-lite-tts
+  // 3. Generate Vietnamese Broadcast News Anchor TTS via gemini-3.8-flash-tts
   app.post('/api/generate-tts', async (req, res) => {
     try {
       const { sceneId, text, voiceName } = req.body as {
