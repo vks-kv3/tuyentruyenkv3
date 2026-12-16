@@ -89,6 +89,7 @@ let groupSeq = 0;
 function finishClips(raws: Pcm[], texts: string[], spm: number, groupId: number): VoiceClip[] {
   const tight = raws.map((r) => tightenPauses(r));
   const factor = tempoFor(tight, texts, spm);
+  console.info(`Giọng đọc: chỉnh tốc độ ×${factor.toFixed(2)} để đạt ${spm} tiếng/phút`);
   return tight.map((t, i) => {
     const { pcm, rate } = levelVoice(changeTempo(t, factor));
     const wav = pcmToWav(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength), rate);
