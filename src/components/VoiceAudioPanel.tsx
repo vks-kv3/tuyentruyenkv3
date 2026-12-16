@@ -3,6 +3,7 @@ import { Loader2, Mic, Music, Play, RefreshCw, Square, Volume2 } from 'lucide-re
 import type { BroadcastProject, StoryboardScene, VoiceOption } from '../types/broadcast';
 import { VBEE_VOICES } from '../lib/vbeeVoices';
 import { SIMILAR_VOICES } from '../lib/similarVoices';
+import { browserPreviewVoice, getBrowserGeminiKey, setBrowserGeminiKey } from '../lib/browserTts';
 
 interface VoiceAudioPanelProps {
   project: BroadcastProject;
@@ -77,6 +78,10 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [vbeeStatus, setVbeeStatus] = useState<VbeeStatus | null>(null);
   const [playingOriginal, setPlayingOriginal] = useState<string | null>(null);
+  const [noServer, setNoServer] = useState(false);
+  const [showKeyBox, setShowKeyBox] = useState(false);
+  const [keyInput, setKeyInput] = useState(() => getBrowserGeminiKey());
+  const [pendingPreview, setPendingPreview] = useState<VoiceOption | null>(null);
 
   const handlePlayOriginal = (id: string, url: string) => {
     const audio = previewAudioRef.current;
@@ -150,20 +155,42 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     if (!audioUrl) {
       setLoadingPreviewVoice(voiceId);
       try {
-        const res = await fetch('/api/preview-voice', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            voiceName: voiceId,
-            sampleText: sampleText.trim() || DEFAULT_SAMPLE_TEXT,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || 'Không thể tạo mẫu nghe thử giọng đọc.');
+        const textToSpeak = sampleText.trim() || DEFAULT_SAMPLE_TEXT;
+        let serverless = noServer;
+        if (!serverless) {
+          let res: Response | null = null;
+          try {
+            res = await fetch('/api/preview-voice', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ voiceName: voiceId, sampleText: textToSpeak }),
+            });
+          } catch {
+            res = null;
+          }
+          const isJson = Boolean(res?.headers.get('content-type')?.includes('application/json'));
+          if (!res || !isJson) {
+            // Không có máy chủ (vd. GitHub Pages): chuyển sang nghe thử trên trình duyệt
+            serverless = true;
+            setNoServer(true);
+          } else {
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.error || 'Không thể tạo mẫu nghe thử giọng đọc.');
+            }
+            audioUrl = data.audioUrl;
+          }
         }
-        audioUrl = data.audioUrl;
-        setPreviewCache((prev) => ({ ...prev, [cacheKey]: audioUrl }));
+        if (serverless) {
+          if (!getBrowserGeminiKey()) {
+            setPendingPreview(voiceId);
+            setShowKeyBox(true);
+            return;
+          }
+          audioUrl = await browserPreviewVoice(voiceId, textToSpeak);
+        }
+        const url = audioUrl as string;
+        setPreviewCache((prev) => ({ ...prev, [cacheKey]: url }));
       } catch (err: unknown) {
         onError(err instanceof Error ? err.message : 'Lỗi khi tạo mẫu nghe thử.');
         setLoadingPreviewVoice(null);
@@ -324,6 +351,38 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
               className="w-full rounded-lg bg-[#0B1120] border border-slate-800 px-3 py-2 text-xs text-slate-200 leading-relaxed focus:outline-none focus:border-blue-500"
             />
           </div>
+
+          {(showKeyBox || (noServer && getBrowserGeminiKey())) && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+              <p className="text-[11px] text-amber-200 leading-relaxed">
+                Trang này đang chạy không có máy chủ nên nghe thử bằng khóa Gemini ngay trên trình duyệt.
+                Khóa chỉ lưu trên máy này (lấy tại aistudio.google.com/apikey).
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={keyInput}
+                  onChange={(e) => setKeyInput(e.target.value)}
+                  placeholder="Dán khóa Gemini (AIza...)"
+                  className="flex-1 min-w-0 rounded bg-[#0B1120] border border-slate-700 px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBrowserGeminiKey(keyInput);
+                    setShowKeyBox(false);
+                    const v = pendingPreview;
+                    setPendingPreview(null);
+                    if (v && keyInput.trim()) handlePreviewVoice(v);
+                  }}
+                  className="px-3 py-1.5 rounded text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-900 whitespace-nowrap"
+                >
+                  {keyInput.trim() ? 'Lưu và nghe thử' : 'Xóa khóa'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {VOICE_GROUPS.map((g) => (
           <div key={g.id} className="space-y-2">
