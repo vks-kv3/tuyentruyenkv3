@@ -6,6 +6,7 @@
 import type { BroadcastProject, RenderedVideoResult, UploadedPhoto } from '../types/broadcast';
 import { renderBroadcastFrame, type LoadedMediaCache } from './broadcastRenderer';
 import { localBgmUrl } from './serverless';
+import { loadVisual } from './mediaLoader';
 
 function loadImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -60,9 +61,10 @@ export async function renderVideoInBrowser(
     photos: new Map(),
   };
   for (const p of photos) {
-    const img = await loadImage(p.url);
-    if (img) media.photos.set(p.id, img);
+    const el = await loadVisual(p);
+    if (el) media.photos.set(p.id, el);
   }
+  media.playing = true; // đoạn video chạy theo thời gian thực trong lúc ghi
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -146,6 +148,9 @@ export async function renderVideoInBrowser(
 
   recorder.stop();
   await stopped;
+  for (const el of media.photos.values()) {
+    if (el instanceof HTMLVideoElement) el.pause();
+  }
   videoTrack.stop();
   await actx.close();
 

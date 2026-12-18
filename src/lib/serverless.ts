@@ -7,6 +7,7 @@
 import type { DocumentFacts, StoryboardScene, UploadedPhoto } from '../types/broadcast';
 import { getBrowserGeminiKey } from './browserTts';
 import { pickTextModels } from './geminiModels';
+import { isVideoAsset, isVideoFile, readVideoDuration, videoFrameJpegBase64 } from './mediaLoader';
 
 let serverProbe: Promise<boolean> | null = null;
 
@@ -58,7 +59,14 @@ export async function localUpload(
   }
   const photos: UploadedPhoto[] = [];
   for (let i = 0; i < files.length; i++) {
-    photos.push({ id: randomId(), filename: files[i].name, url: URL.createObjectURL(files[i]) });
+    const f = files[i];
+    const url = URL.createObjectURL(f);
+    if (isVideoFile(f)) {
+      const durationSec = await readVideoDuration(url);
+      photos.push({ id: randomId(), filename: f.name, url, kind: 'video', durationSec: Number(durationSec.toFixed(1)) });
+    } else {
+      photos.push({ id: randomId(), filename: f.name, url, kind: 'image' });
+    }
   }
   return { photos };
 }
@@ -155,10 +163,18 @@ export async function localAnalyzeStoryboard(
 
   const parts: Array<Record<string, unknown>> = [
     {
-      text: `Dưới đây là ${photos.length} HÌNH ẢNH HOẠT ĐỘNG THỰC TẾ được tải lên. Hãy quan sát nội dung từng ảnh (toàn cảnh hội nghị, phát biểu, trao đổi, ký kết, ảnh tập thể...) để sắp xếp đúng trình tự diễn biến sự kiện và gán đúng photoId vào từng phân cảnh:`,
+      text: `Dưới đây là ${photos.length} TƯ LIỆU HÌNH ẢNH/VIDEO HOẠT ĐỘNG THỰC TẾ được tải lên. Hãy quan sát nội dung từng ảnh (toàn cảnh hội nghị, phát biểu, trao đổi, ký kết, ảnh tập thể...) để sắp xếp đúng trình tự diễn biến sự kiện và gán đúng photoId vào từng phân cảnh:`,
     },
   ];
   for (const p of photos) {
+    if (isVideoAsset(p)) {
+      parts.push({
+        text: `[Ảnh ID: "${p.id}" | Tên tệp: "${p.filename}" | ĐOẠN VIDEO dài ${p.durationSec || '?'} giây, dưới đây là một khung hình của video; nên dùng cho phân cảnh có thời lượng gần bằng độ dài video]`,
+      });
+      const vb64 = await videoFrameJpegBase64(p.url);
+      if (vb64) parts.push({ inlineData: { mimeType: 'image/jpeg', data: vb64 } });
+      continue;
+    }
     parts.push({ text: `[Ảnh ID: "${p.id}" | Tên tệp: "${p.filename}"]` });
     const b64 = await imageToJpegBase64(p.url);
     if (b64) parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } });

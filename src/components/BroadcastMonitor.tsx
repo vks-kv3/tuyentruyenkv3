@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Grid, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { LoadedMediaCache, renderBroadcastFrame } from '../lib/broadcastRenderer';
 import { hasServer, localBgmUrl } from '../lib/serverless';
+import { loadVisual } from '../lib/mediaLoader';
 import type { BroadcastProject, UploadedPhoto } from '../types/broadcast';
 
 interface BroadcastMonitorProps {
@@ -79,15 +80,28 @@ export const BroadcastMonitor: React.FC<BroadcastMonitorProps> = ({ project, pho
     }
     for (const p of photos) {
       if (cache.has(p.id)) continue;
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        cache.set(p.id, img);
+      loadVisual(p).then((el) => {
+        if (!el) return;
+        if (el instanceof HTMLVideoElement) {
+          // Khi tua xong một khung video thì vẽ lại màn hình
+          el.addEventListener('seeked', () => setMediaVersion((v) => v + 1));
+        }
+        cache.set(p.id, el);
         setMediaVersion((v) => v + 1);
-      };
-      img.src = p.url;
+      });
     }
   }, [photos]);
+
+  // Video tự chạy khi đang phát bản tin, đứng yên khi tạm dừng/tua
+  useEffect(() => {
+    mediaCacheRef.current.playing = isPlaying;
+    if (!isPlaying) {
+      for (const el of mediaCacheRef.current.photos.values()) {
+        if (el instanceof HTMLVideoElement && !el.paused) el.pause();
+      }
+    }
+    setMediaVersion((v) => v + 1);
+  }, [isPlaying]);
 
   // Draw current frame whenever project, media, or currentTime updates
   useEffect(() => {

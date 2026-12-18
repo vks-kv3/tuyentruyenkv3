@@ -9,6 +9,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { calibrateTickerParams } from '../lib/broadcastRenderer';
+import { isVideoAsset } from '../lib/mediaLoader';
 import type {
   BroadcastProject,
   LowerThirdStyle,
@@ -406,12 +407,24 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
                     </div>
                     <div className="aspect-video rounded-lg overflow-hidden bg-slate-950 border border-slate-800">
                       {photo ? (
-                        <img
-                          src={photo.url}
-                          alt={photo.filename}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
+                        isVideoAsset(photo) ? (
+                          <video
+                            src={photo.url}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full object-cover"
+                            onMouseEnter={(e) => e.currentTarget.play().catch(() => undefined)}
+                            onMouseLeave={(e) => e.currentTarget.pause()}
+                          />
+                        ) : (
+                          <img
+                            src={photo.url}
+                            alt={photo.filename}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        )
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-xs text-slate-600">
                           Chưa có ảnh
@@ -425,7 +438,7 @@ export const StoryboardPanel: React.FC<StoryboardPanelProps> = ({
                     >
                       {photos.map((p, idx) => (
                         <option key={p.id} value={p.id}>
-                          #{idx + 1} · {p.filename}
+                          #{idx + 1} · {isVideoAsset(p) ? '🎬 ' : ''}{p.filename}
                         </option>
                       ))}
                     </select>

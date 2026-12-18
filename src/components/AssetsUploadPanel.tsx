@@ -1,4 +1,5 @@
 import { hasServer, localUpload } from '../lib/serverless';
+import { isVideoAsset, isVideoFile } from '../lib/mediaLoader';
 import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -56,7 +57,8 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
     const files = Array.from(fileList);
     setUploadingField(fieldName);
     try {
-      if (!(await hasServer())) {
+      // Đoạn video luôn xử lý ngay trên trình duyệt
+      if (!(await hasServer()) || files.some((f) => isVideoFile(f))) {
         // Không có máy chủ: đọc tệp ngay trên trình duyệt
         onAssetsUploaded(await localUpload(fieldName, files));
         return;
@@ -246,7 +248,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
             <ImageIcon className="w-5 h-5 text-emerald-400 shrink-0" />
             <div>
               <h3 className="text-sm font-semibold text-white">
-                3. Hình ảnh thực tế hoạt động của đơn vị ({photos.length} ảnh)
+                3. Hình ảnh, video thực tế hoạt động của đơn vị ({photos.length} tư liệu)
               </h3>
               <p className="text-xs text-slate-400">
                 Giữ nguyên bối cảnh, khuôn mặt, biển bảng thực tế · AI sẽ sắp xếp theo đúng diễn biến lời dẫn.
@@ -256,7 +258,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
           <input
             ref={photosInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,video/*"
             multiple
             className="hidden"
             onChange={(e) => {
@@ -275,7 +277,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
             ) : (
               <Upload className="w-3.5 h-3.5" />
             )}
-            <span>Thêm ảnh hoạt động</span>
+            <span>Thêm ảnh / video</span>
           </button>
         </div>
 
@@ -286,8 +288,8 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
             className="w-full rounded-lg border border-dashed border-slate-700 hover:border-blue-500/60 bg-[#0B1120] py-10 px-4 text-center transition-colors"
           >
             <Upload className="w-6 h-6 text-slate-500 mx-auto mb-2" />
-            <p className="text-sm font-medium text-slate-300">Nhấn để chọn nhiều hình ảnh hoạt động thực tế</p>
-            <p className="text-xs text-slate-500 mt-1">Hỗ trợ JPG, PNG, WEBP chất lượng cao</p>
+            <p className="text-sm font-medium text-slate-300">Nhấn để chọn nhiều hình ảnh hoặc đoạn video hoạt động thực tế</p>
+            <p className="text-xs text-slate-500 mt-1">Ảnh JPG, PNG, WEBP · Video MP4, MOV, WEBM (đoạn ngắn, tự tắt tiếng gốc)</p>
           </button>
         ) : (
           <div className="grid grid-cols-2 @lg:grid-cols-3 @2xl:grid-cols-4 @4xl:grid-cols-5 gap-3">
@@ -297,12 +299,29 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
                 className="group bg-[#0B1120] border border-slate-800 rounded-lg overflow-hidden flex flex-col"
               >
                 <div className="relative aspect-video bg-slate-950 overflow-hidden">
-                  <img
-                    src={photo.url}
-                    alt={photo.filename}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
+                  {isVideoAsset(photo) ? (
+                    <video
+                      src={photo.url}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-cover"
+                      onMouseEnter={(e) => e.currentTarget.play().catch(() => undefined)}
+                      onMouseLeave={(e) => e.currentTarget.pause()}
+                    />
+                  ) : (
+                    <img
+                      src={photo.url}
+                      alt={photo.filename}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                  {isVideoAsset(photo) && (
+                    <span className="absolute top-1.5 right-1.5 bg-rose-600/90 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
+                      VIDEO{photo.durationSec ? ` ${photo.durationSec}s` : ''}
+                    </span>
+                  )}
                   <span className="absolute top-1.5 left-1.5 bg-slate-950/80 text-slate-200 font-mono-tabular text-[11px] px-1.5 py-0.5 rounded">
                     #{index + 1}
                   </span>

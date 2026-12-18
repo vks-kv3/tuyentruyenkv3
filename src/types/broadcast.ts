@@ -9,6 +9,10 @@ export interface UploadedPhoto {
   id: string;
   filename: string;
   url: string;
+  /** Ảnh (mặc định) hoặc đoạn video ngắn */
+  kind?: 'image' | 'video';
+  /** Thời lượng đoạn video (giây) */
+  durationSec?: number;
   width?: number;
   height?: number;
 }

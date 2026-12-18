@@ -3,6 +3,7 @@ import { CheckCircle2, Download, FileCode, Film, Loader2, AlertTriangle } from '
 import { generateExportPlates } from '../lib/broadcastRenderer';
 import { renderVideoInBrowser } from '../lib/localRender';
 import { hasServer } from '../lib/serverless';
+import { isVideoAsset } from '../lib/mediaLoader';
 import type {
   BroadcastProject,
   ExportResolution,
@@ -53,7 +54,8 @@ export const ExportVideoPanel: React.FC<ExportVideoPanelProps> = ({
     setIsRendering(true);
     setRenderPhase('Đang chuẩn bị lớp đồ họa độ phân giải cao...');
     try {
-      if (!(await hasServer())) {
+      // Có đoạn video trong tư liệu: dựng trên trình duyệt (bản dựng máy chủ chỉ hỗ trợ ảnh)
+      if (!(await hasServer()) || photos.some((p) => isVideoAsset(p))) {
         const result = await renderVideoInBrowser(project, photos, setRenderPhase);
         onRenderComplete(result);
         return;

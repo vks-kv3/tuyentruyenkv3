@@ -1,8 +1,12 @@
+import { visualSize, type VisualElement } from './mediaLoader';
 import type { BroadcastProject, LowerThirdStyle, StoryboardScene } from '../types/broadcast';
 
 export interface LoadedMediaCache {
   logoImg: HTMLImageElement | null;
-  photos: Map<string, HTMLImageElement>;
+  /** Ảnh hoặc video của từng tư liệu */
+  photos: Map<string, VisualElement>;
+  /** true khi đang phát/xuất (video tự chạy); false khi xem từng khung (video được tua tới đúng thời điểm) */
+  playing?: boolean;
 }
 
 /**
@@ -523,9 +527,31 @@ export function renderBroadcastFrame(
   const transDur = 0.5;
   const inTrans = prevScene && localT < transDur;
 
-  const drawScenePhoto = (scene: StoryboardScene, progress: number, alpha: number, slideOffsetX = 0) => {
+  const drawnVideos = new Set<HTMLVideoElement>();
+
+  // Đồng bộ đoạn video với thời điểm trong phân cảnh (lặp lại nếu video ngắn hơn cảnh)
+  const syncVideo = (v: HTMLVideoElement, sceneLocalT: number) => {
+    drawnVideos.add(v);
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    const target = dur > 0 ? sceneLocalT % dur : sceneLocalT;
+    if (media.playing) {
+      if (v.paused) v.play().catch(() => undefined);
+      if (Math.abs(v.currentTime - target) > 0.35 && !(dur > 0 && Math.abs(Math.abs(v.currentTime - target) - dur) < 0.35)) {
+        v.currentTime = target;
+      }
+    } else {
+      if (!v.paused) v.pause();
+      if (Math.abs(v.currentTime - target) > 0.04 && !v.seeking) v.currentTime = target;
+    }
+  };
+
+  const drawScenePhoto = (scene: StoryboardScene, progress: number, alpha: number, slideOffsetX = 0, sceneLocalT = 0) => {
     const img = media.photos.get(scene.photoId);
-    if (!img || img.naturalWidth === 0) return;
+    if (!img) return;
+    const isVideo = img instanceof HTMLVideoElement;
+    if (isVideo) syncVideo(img, sceneLocalT);
+    const size = visualSize(img);
+    if (size.w === 0) return;
 
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -534,12 +560,15 @@ export function renderBroadcastFrame(
     }
 
     // Cover-fit image cleanly while computing Ken Burns zoom/pan
-    const baseScale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const baseScale = Math.max(W / size.w, H / size.h);
     let zoom = 1.0;
     let panX = 0;
     const p = Math.max(0, Math.min(1, progress));
 
-    if (scene.motionEffect === 'zoom-in') {
+    if (isVideo) {
+      // Video đã có chuyển động riêng: giữ khung hình đứng yên
+      zoom = 1.0;
+    } else if (scene.motionEffect === 'zoom-in') {
       zoom = 1.0 + 0.07 * p;
     } else if (scene.motionEffect === 'zoom-out') {
       zoom = 1.07 - 0.07 * p;
@@ -551,8 +580,8 @@ export function renderBroadcastFrame(
       panX = (p - 0.5) * W * 0.04;
     }
 
-    const drawW = img.naturalWidth * baseScale * zoom;
-    const drawH = img.naturalHeight * baseScale * zoom;
+    const drawW = size.w * baseScale * zoom;
+    const drawH = size.h * baseScale * zoom;
     const drawX = (W - drawW) / 2 + panX;
     const drawY = (H - drawH) / 2;
 
@@ -562,15 +591,20 @@ export function renderBroadcastFrame(
 
   if (inTrans && prevScene) {
     const blend = localT / transDur;
+    const prevLocal = prevScene.durationSec + localT;
     if (activeScene.transition === 'slide-left') {
-      drawScenePhoto(prevScene, 1, 1, -blend * W);
-      drawScenePhoto(activeScene, localT / activeScene.durationSec, 1, (1 - blend) * W);
+      drawScenePhoto(prevScene, 1, 1, -blend * W, prevLocal);
+      drawScenePhoto(activeScene, localT / activeScene.durationSec, 1, (1 - blend) * W, localT);
     } else {
-      drawScenePhoto(prevScene, 1, 1);
-      drawScenePhoto(activeScene, localT / activeScene.durationSec, blend);
+      drawScenePhoto(prevScene, 1, 1, 0, prevLocal);
+      drawScenePhoto(activeScene, localT / activeScene.durationSec, blend, 0, localT);
     }
   } else {
-    drawScenePhoto(activeScene, localT / activeScene.durationSec, 1);
+    drawScenePhoto(activeScene, localT / activeScene.durationSec, 1, 0, localT);
+  }
+  // Dừng các video không còn hiển thị
+  for (const el of media.photos.values()) {
+    if (el instanceof HTMLVideoElement && !drawnVideos.has(el) && !el.paused) el.pause();
   }
 
   // Lower-third sizing (tall in opening seconds, then smoothly compacting)
