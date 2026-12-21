@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Grid, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { LoadedMediaCache, renderBroadcastFrame } from '../lib/broadcastRenderer';
 import { hasServer, localBgmUrl } from '../lib/serverless';
-import { loadVisual } from '../lib/mediaLoader';
+import { applyTrim, loadVisual } from '../lib/mediaLoader';
 import type { BroadcastProject, UploadedPhoto } from '../types/broadcast';
 
 interface BroadcastMonitorProps {
@@ -79,7 +79,12 @@ export const BroadcastMonitor: React.FC<BroadcastMonitorProps> = ({ project, pho
       if (!validIds.has(k)) cache.delete(k);
     }
     for (const p of photos) {
-      if (cache.has(p.id)) continue;
+      const existing = cache.get(p.id);
+      if (existing) {
+        // Cập nhật điểm cắt khi người dùng sửa đoạn video
+        if (existing instanceof HTMLVideoElement) applyTrim(existing, p);
+        continue;
+      }
       loadVisual(p).then((el) => {
         if (!el) return;
         if (el instanceof HTMLVideoElement) {
@@ -90,6 +95,7 @@ export const BroadcastMonitor: React.FC<BroadcastMonitorProps> = ({ project, pho
         setMediaVersion((v) => v + 1);
       });
     }
+    setMediaVersion((v) => v + 1);
   }, [photos]);
 
   // Video tự chạy khi đang phát bản tin, đứng yên khi tạm dừng/tua

@@ -3,7 +3,7 @@
 
 import type { UploadedPhoto } from '../types/broadcast';
 
-export type VisualElement = HTMLImageElement | HTMLVideoElement;
+export type VisualElement = HTMLImageElement | HTMLVideoElement | ImageBitmap;
 
 const VIDEO_EXT = /\.(mp4|m4v|mov|webm|ogv|mkv|avi|3gp)$/i;
 
@@ -16,8 +16,25 @@ export function isVideoFile(f: File): boolean {
   return f.type.startsWith('video/') || VIDEO_EXT.test(f.name);
 }
 
+/** Độ dài phần video được dùng (sau khi cắt), giây; 0 nếu chưa biết. */
+export function clipLength(p: Pick<UploadedPhoto, 'durationSec' | 'trimStart' | 'trimEnd'>): number {
+  const dur = p.durationSec || 0;
+  const start = Math.max(0, p.trimStart || 0);
+  const end = p.trimEnd && p.trimEnd > start ? Math.min(p.trimEnd, dur || p.trimEnd) : dur;
+  return Math.max(0, end - start);
+}
+
+/** Ghi điểm cắt vào phần tử video để bộ dựng hình đọc. */
+export function applyTrim(v: HTMLVideoElement, p: Pick<UploadedPhoto, 'trimStart' | 'trimEnd'>): void {
+  v.dataset.trimStart = String(Math.max(0, p.trimStart || 0));
+  v.dataset.trimEnd = p.trimEnd ? String(p.trimEnd) : '';
+}
+
 /** Kích thước thật của ảnh/video (0 nếu chưa sẵn sàng). */
 export function visualSize(el: VisualElement): { w: number; h: number } {
+  if (typeof ImageBitmap !== 'undefined' && el instanceof ImageBitmap) {
+    return { w: el.width, h: el.height };
+  }
   if (el instanceof HTMLVideoElement) {
     return el.readyState >= 2 ? { w: el.videoWidth, h: el.videoHeight } : { w: 0, h: 0 };
   }
@@ -41,6 +58,7 @@ export function loadVisual(p: UploadedPhoto, timeoutMs = 20000): Promise<VisualE
   return new Promise((resolve) => {
     if (isVideoAsset(p)) {
       const v = createVideoElement(p.url);
+      applyTrim(v, p);
       const done = (ok: boolean) => {
         clearTimeout(timer);
         resolve(ok ? v : null);
@@ -79,7 +97,7 @@ export function readVideoDuration(url: string): Promise<number> {
 }
 
 /** Chụp một khung hình của video thành JPEG base64 (để AI xem nội dung). */
-export async function videoFrameJpegBase64(url: string, maxW = 768): Promise<string | null> {
+export async function videoFrameJpegBase64(url: string, maxW = 768, atSec?: number): Promise<string | null> {
   const v = createVideoElement(url);
   v.loop = false;
   try {
@@ -88,7 +106,7 @@ export async function videoFrameJpegBase64(url: string, maxW = 768): Promise<str
       v.addEventListener('error', () => rej(new Error('video')), { once: true });
       v.load();
     });
-    const at = Math.min(1, (v.duration || 2) / 2);
+    const at = atSec ?? Math.min(1, (v.duration || 2) / 2);
     await new Promise<void>((res) => {
       v.addEventListener('seeked', () => res(), { once: true });
       v.currentTime = at;

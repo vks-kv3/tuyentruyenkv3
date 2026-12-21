@@ -7,6 +7,8 @@ export interface LoadedMediaCache {
   photos: Map<string, VisualElement>;
   /** true khi đang phát/xuất (video tự chạy); false khi xem từng khung (video được tua tới đúng thời điểm) */
   playing?: boolean;
+  /** Video đang được khởi động trước (không tự dừng dù chưa hiển thị) */
+  keepAlive?: Set<HTMLVideoElement>;
 }
 
 /**
@@ -533,15 +535,20 @@ export function renderBroadcastFrame(
   const syncVideo = (v: HTMLVideoElement, sceneLocalT: number) => {
     drawnVideos.add(v);
     const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
-    const target = dur > 0 ? sceneLocalT % dur : sceneLocalT;
+    const start = Math.min(Number(v.dataset.trimStart) || 0, dur || Infinity);
+    const endRaw = Number(v.dataset.trimEnd) || 0;
+    const end = endRaw > start ? Math.min(endRaw, dur || endRaw) : dur;
+    const len = end > start ? end - start : 0;
+    const target = len > 0 ? start + (sceneLocalT % len) : start + sceneLocalT;
+    const ct = v.currentTime;
     if (media.playing) {
       if (v.paused) v.play().catch(() => undefined);
-      if (Math.abs(v.currentTime - target) > 0.35 && !(dur > 0 && Math.abs(Math.abs(v.currentTime - target) - dur) < 0.35)) {
-        v.currentTime = target;
-      }
+      const diff = Math.abs(ct - target);
+      const nearWrap = len > 0 && Math.abs(diff - len) < 0.35;
+      if (ct < start - 0.05 || (len > 0 && ct > end) || (diff > 0.35 && !nearWrap)) v.currentTime = target;
     } else {
       if (!v.paused) v.pause();
-      if (Math.abs(v.currentTime - target) > 0.04 && !v.seeking) v.currentTime = target;
+      if (Math.abs(ct - target) > 0.04 && !v.seeking) v.currentTime = target;
     }
   };
 
@@ -604,7 +611,7 @@ export function renderBroadcastFrame(
   }
   // Dừng các video không còn hiển thị
   for (const el of media.photos.values()) {
-    if (el instanceof HTMLVideoElement && !drawnVideos.has(el) && !el.paused) el.pause();
+    if (el instanceof HTMLVideoElement && !drawnVideos.has(el) && !el.paused && !media.keepAlive?.has(el)) el.pause();
   }
 
   // Lower-third sizing (tall in opening seconds, then smoothly compacting)

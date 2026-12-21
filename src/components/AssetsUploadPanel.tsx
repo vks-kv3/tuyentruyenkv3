@@ -1,5 +1,5 @@
 import { hasServer, localUpload } from '../lib/serverless';
-import { isVideoAsset, isVideoFile } from '../lib/mediaLoader';
+import { clipLength, isVideoAsset, isVideoFile } from '../lib/mediaLoader';
 import React, { useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -29,6 +29,7 @@ interface AssetsUploadPanelProps {
   }) => void;
   onRemovePhoto: (id: string) => void;
   onMovePhoto: (index: number, direction: -1 | 1) => void;
+  onUpdatePhoto: (id: string, patch: Partial<UploadedPhoto>) => void;
   onAnalyzeStoryboard: () => void;
   onError: (msg: string) => void;
 }
@@ -43,6 +44,7 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
   onAssetsUploaded,
   onRemovePhoto,
   onMovePhoto,
+  onUpdatePhoto,
   onAnalyzeStoryboard,
   onError,
 }) => {
@@ -302,12 +304,12 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
                   {isVideoAsset(photo) ? (
                     <video
                       src={photo.url}
+                      data-trim-video={photo.id}
                       muted
                       playsInline
+                      controls
                       preload="metadata"
-                      className="w-full h-full object-cover"
-                      onMouseEnter={(e) => e.currentTarget.play().catch(() => undefined)}
-                      onMouseLeave={(e) => e.currentTarget.pause()}
+                      className="w-full h-full object-contain bg-black"
                     />
                   ) : (
                     <img
@@ -318,8 +320,8 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
                     />
                   )}
                   {isVideoAsset(photo) && (
-                    <span className="absolute top-1.5 right-1.5 bg-rose-600/90 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
-                      VIDEO{photo.durationSec ? ` ${photo.durationSec}s` : ''}
+                    <span className="absolute top-1.5 right-1.5 bg-rose-600/90 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded pointer-events-none">
+                      VIDEO {clipLength(photo) ? `${clipLength(photo).toFixed(1)}s` : ''}
                     </span>
                   )}
                   <span className="absolute top-1.5 left-1.5 bg-slate-950/80 text-slate-200 font-mono-tabular text-[11px] px-1.5 py-0.5 rounded">
@@ -359,11 +361,123 @@ export const AssetsUploadPanel: React.FC<AssetsUploadPanelProps> = ({
                     </button>
                   </div>
                 </div>
+                {isVideoAsset(photo) && <VideoTrimEditor photo={photo} onUpdatePhoto={onUpdatePhoto} />}
               </div>
             ))}
           </div>
         )}
       </section>
+    </div>
+  );
+};
+
+/** Cắt ngắn đoạn video: chọn điểm bắt đầu và kết thúc (giây) */
+const VideoTrimEditor: React.FC<{
+  photo: UploadedPhoto;
+  onUpdatePhoto: (id: string, patch: Partial<UploadedPhoto>) => void;
+}> = ({ photo, onUpdatePhoto }) => {
+  const dur = photo.durationSec || 0;
+  const start = Math.max(0, photo.trimStart || 0);
+  const end = photo.trimEnd && photo.trimEnd > start ? photo.trimEnd : dur;
+  const getPlayer = () =>
+    document.querySelector<HTMLVideoElement>(`video[data-trim-video="${photo.id}"]`);
+  const clamp = (v: number) => Math.max(0, Math.min(dur || v, Math.round(v * 10) / 10));
+
+  const setStart = (v: number) => {
+    const s = clamp(v);
+    onUpdatePhoto(photo.id, { trimStart: s, trimEnd: end > s + 0.5 ? end : Math.min(dur || s + 1, s + 1) });
+  };
+  const setEnd = (v: number) => {
+    const e = clamp(v);
+    onUpdatePhoto(photo.id, { trimEnd: e > start + 0.5 ? e : start + 0.5 });
+  };
+  const preview = () => {
+    const v = getPlayer();
+    if (!v) return;
+    v.currentTime = start;
+    v.play().catch(() => undefined);
+    const stop = () => {
+      if (v.currentTime >= end - 0.05) {
+        v.pause();
+        v.removeEventListener('timeupdate', stop);
+      }
+    };
+    v.addEventListener('timeupdate', stop);
+  };
+  const trimmed = start > 0 || (dur > 0 && end < dur - 0.05);
+
+  return (
+    <div className="px-2 pb-2 space-y-1.5 border-t border-slate-800 pt-2">
+      <div className="flex items-center justify-between text-[11px]">
+        <span className="font-semibold text-slate-300">✂ Cắt ngắn video</span>
+        <span className="text-slate-500">
+          Dùng {Math.max(0, end - start).toFixed(1)}s{dur ? ` / ${dur.toFixed(1)}s` : ''}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <label className="text-[10px] text-slate-500">
+          Từ giây
+          <div className="flex gap-1 mt-0.5">
+            <input
+              type="number"
+              min={0}
+              max={dur || undefined}
+              step={0.1}
+              value={start}
+              onChange={(e) => setStart(Number(e.target.value))}
+              className="w-full min-w-0 rounded bg-[#070D1A] border border-slate-700 px-1.5 py-1 text-[11px] text-slate-200"
+            />
+            <button
+              type="button"
+              title="Lấy vị trí đang xem trên video"
+              onClick={() => setStart(getPlayer()?.currentTime || 0)}
+              className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] whitespace-nowrap"
+            >
+              Tại đây
+            </button>
+          </div>
+        </label>
+        <label className="text-[10px] text-slate-500">
+          Đến giây
+          <div className="flex gap-1 mt-0.5">
+            <input
+              type="number"
+              min={0}
+              max={dur || undefined}
+              step={0.1}
+              value={Number(end.toFixed(1))}
+              onChange={(e) => setEnd(Number(e.target.value))}
+              className="w-full min-w-0 rounded bg-[#070D1A] border border-slate-700 px-1.5 py-1 text-[11px] text-slate-200"
+            />
+            <button
+              type="button"
+              title="Lấy vị trí đang xem trên video"
+              onClick={() => setEnd(getPlayer()?.currentTime || end)}
+              className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] whitespace-nowrap"
+            >
+              Tại đây
+            </button>
+          </div>
+        </label>
+      </div>
+      <div className="flex gap-1.5">
+        <button
+          type="button"
+          onClick={preview}
+          className="flex-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] py-1"
+        >
+          ▶ Xem đoạn đã cắt
+        </button>
+        {trimmed && (
+          <button
+            type="button"
+            onClick={() => onUpdatePhoto(photo.id, { trimStart: 0, trimEnd: undefined })}
+            className="rounded bg-slate-900 hover:bg-slate-800 text-slate-400 text-[11px] px-2 py-1"
+          >
+            Bỏ cắt
+          </button>
+        )}
+      </div>
     </div>
   );
 };

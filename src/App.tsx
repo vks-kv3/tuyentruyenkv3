@@ -74,6 +74,10 @@ export default function App() {
     setPhotos((prev) => prev.filter((p) => p.id !== id));
   };
 
+  const handleUpdatePhoto = (id: string, patch: Partial<UploadedPhoto>) => {
+    setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+  };
+
   const handleMovePhoto = (index: number, direction: -1 | 1) => {
     setPhotos((prev) => {
       const target = index + direction;
@@ -311,6 +315,7 @@ export default function App() {
               onAssetsUploaded={handleAssetsUploaded}
               onRemovePhoto={handleRemovePhoto}
               onMovePhoto={handleMovePhoto}
+              onUpdatePhoto={handleUpdatePhoto}
               onAnalyzeStoryboard={handleAnalyzeStoryboard}
               onError={(msg) => setErrorMsg(msg)}
             />

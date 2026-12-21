@@ -13,6 +13,9 @@ export interface UploadedPhoto {
   kind?: 'image' | 'video';
   /** Thời lượng đoạn video (giây) */
   durationSec?: number;
+  /** Cắt video: dùng từ giây trimStart đến giây trimEnd (để trống = từ đầu / đến hết) */
+  trimStart?: number;
+  trimEnd?: number;
   width?: number;
   height?: number;
 }

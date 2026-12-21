@@ -6,7 +6,7 @@
 import type { BroadcastProject, RenderedVideoResult, UploadedPhoto } from '../types/broadcast';
 import { renderBroadcastFrame, type LoadedMediaCache } from './broadcastRenderer';
 import { localBgmUrl } from './serverless';
-import { loadVisual } from './mediaLoader';
+import { loadVisual, type VisualElement } from './mediaLoader';
 
 function loadImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -32,6 +32,22 @@ function pickMimeType(): { mime: string; ext: 'mp4' | 'webm' } {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime)) return { mime, ext };
   }
   throw new Error('Trình duyệt này không hỗ trợ ghi video. Vui lòng dùng Google Chrome hoặc Microsoft Edge bản mới.');
+}
+
+/** Thu nhỏ ảnh về vừa khung (dư 10% cho hiệu ứng phóng to) và giải mã sẵn thành ImageBitmap. */
+async function prescaleImage(img: HTMLImageElement, W: number, H: number): Promise<VisualElement> {
+  try {
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const scale = Math.min(1, Math.max((W * 1.1) / w, (H * 1.1) / h));
+    return await createImageBitmap(img, {
+      resizeWidth: Math.max(1, Math.round(w * scale)),
+      resizeHeight: Math.max(1, Math.round(h * scale)),
+      resizeQuality: 'high',
+    });
+  } catch {
+    return img;
+  }
 }
 
 async function decode(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
@@ -62,9 +78,27 @@ export async function renderVideoInBrowser(
   };
   for (const p of photos) {
     const el = await loadVisual(p);
-    if (el) media.photos.set(p.id, el);
+    if (!el) continue;
+    if (el instanceof HTMLImageElement) {
+      // Thu ảnh về đúng cỡ khung hình và giải mã sẵn, để mỗi khung vẽ nhẹ, không khựng khi chuyển cảnh
+      media.photos.set(p.id, await prescaleImage(el, W, H));
+    } else {
+      media.photos.set(p.id, el);
+    }
   }
   media.playing = true; // đoạn video chạy theo thời gian thực trong lúc ghi
+  media.keepAlive = new Set();
+
+  // Mốc bắt đầu của từng phân cảnh có video: khởi động video trước ~0,8 giây cho mượt
+  const videoStarts: Array<{ at: number; v: HTMLVideoElement }> = [];
+  {
+    let acc = 0;
+    for (const sc of project.scenes) {
+      const el = media.photos.get(sc.photoId);
+      if (el instanceof HTMLVideoElement) videoStarts.push({ at: acc, v: el });
+      acc += sc.durationSec;
+    }
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = W;
@@ -91,7 +125,8 @@ export async function renderVideoInBrowser(
   }
   const bgmBuf = project.bgmEnabled ? await decode(actx, localBgmUrl(total + 1)) : null;
 
-  const videoTrack = canvas.captureStream(30).getVideoTracks()[0];
+  // Chỉ ghi khung hình khi đã vẽ xong (requestFrame) để nhịp hình đều
+  const videoTrack = canvas.captureStream(0).getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
   const stream = new MediaStream([videoTrack, ...dest.stream.getAudioTracks()]);
   const recorder = new MediaRecorder(stream, {
     mimeType: mime,
@@ -128,22 +163,44 @@ export async function renderVideoInBrowser(
 
   await new Promise<void>((resolve) => {
     let lastPct = -1;
-    const tick = () => {
+    let finished = false;
+    // Nhịp 30 khung/giây do một Worker phát, không bị trình duyệt làm chậm như setTimeout
+    const workerUrl = URL.createObjectURL(
+      new Blob(['let id=setInterval(()=>postMessage(0),1000/30);onmessage=()=>clearInterval(id);'], {
+        type: 'text/javascript',
+      })
+    );
+    const ticker = new Worker(workerUrl);
+    const draw = () => {
+      if (finished) return;
       const t = actx.currentTime - t0;
-      renderBroadcastFrame(g, W, H, project, media, Math.max(0, Math.min(total, t)));
+      const tc = Math.max(0, Math.min(total, t));
+      // Khởi động trước đoạn video của cảnh sắp tới
+      for (const vs of videoStarts) {
+        if (tc >= vs.at - 0.8 && tc < vs.at && media.keepAlive && !media.keepAlive.has(vs.v)) {
+          media.keepAlive.add(vs.v);
+          vs.v.currentTime = Number(vs.v.dataset.trimStart) || 0;
+          vs.v.play().catch(() => undefined);
+        }
+        if (tc >= vs.at && media.keepAlive) media.keepAlive.delete(vs.v);
+      }
+      renderBroadcastFrame(g, W, H, project, media, tc);
+      videoTrack.requestFrame?.();
       const pct = Math.floor((Math.max(0, t) / total) * 100);
       if (pct !== lastPct && pct >= 0) {
         lastPct = pct;
         onProgress(`Đang ghi video trên trình duyệt: ${Math.min(100, pct)}% (giữ nguyên tab này đến khi xong)`);
       }
       if (t >= total + 0.3) {
+        finished = true;
+        ticker.postMessage(0);
+        ticker.terminate();
+        URL.revokeObjectURL(workerUrl);
         resolve();
-        return;
       }
-      // Dùng setTimeout thay requestAnimationFrame để vẫn chạy khi cửa sổ bị che
-      setTimeout(tick, 1000 / 30);
     };
-    tick();
+    ticker.onmessage = draw;
+    draw();
   });
 
   recorder.stop();

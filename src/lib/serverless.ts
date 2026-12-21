@@ -7,7 +7,7 @@
 import type { DocumentFacts, StoryboardScene, UploadedPhoto } from '../types/broadcast';
 import { getBrowserGeminiKey } from './browserTts';
 import { pickTextModels } from './geminiModels';
-import { isVideoAsset, isVideoFile, readVideoDuration, videoFrameJpegBase64 } from './mediaLoader';
+import { clipLength, isVideoAsset, isVideoFile, readVideoDuration, videoFrameJpegBase64 } from './mediaLoader';
 
 let serverProbe: Promise<boolean> | null = null;
 
@@ -73,9 +73,10 @@ export async function localUpload(
 
 // ---------- 2. Lập kịch bản bằng Gemini ----------
 
-const ANALYZE_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+// Ưu tiên mô hình Flash (nhanh) cho việc lập kịch bản; mô hình lớn chỉ dùng dự phòng
+const ANALYZE_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
 
-async function imageToJpegBase64(url: string, maxW = 768): Promise<string | null> {
+async function imageToJpegBase64(url: string, maxW = 512): Promise<string | null> {
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const im = new Image();
@@ -88,7 +89,7 @@ async function imageToJpegBase64(url: string, maxW = 768): Promise<string | null
     c.width = Math.round(img.naturalWidth * scale);
     c.height = Math.round(img.naturalHeight * scale);
     c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.72).split(',')[1] || null;
+    return c.toDataURL('image/jpeg', 0.62).split(',')[1] || null;
   } catch {
     return null;
   }
@@ -166,37 +167,59 @@ export async function localAnalyzeStoryboard(
       text: `Dưới đây là ${photos.length} TƯ LIỆU HÌNH ẢNH/VIDEO HOẠT ĐỘNG THỰC TẾ được tải lên. Hãy quan sát nội dung từng ảnh (toàn cảnh hội nghị, phát biểu, trao đổi, ký kết, ảnh tập thể...) để sắp xếp đúng trình tự diễn biến sự kiện và gán đúng photoId vào từng phân cảnh:`,
     },
   ];
-  for (const p of photos) {
+  // Chuẩn bị ảnh song song, thu nhỏ còn 512 px để gửi nhanh hơn
+  const encoded = await Promise.all(
+    photos.map((p) =>
+      isVideoAsset(p) ? videoFrameJpegBase64(p.url, 512, (p.trimStart || 0) + Math.min(1, clipLength(p) / 2 || 1)) : imageToJpegBase64(p.url)
+    )
+  );
+  photos.forEach((p, i) => {
     if (isVideoAsset(p)) {
+      const len = clipLength(p);
       parts.push({
-        text: `[Ảnh ID: "${p.id}" | Tên tệp: "${p.filename}" | ĐOẠN VIDEO dài ${p.durationSec || '?'} giây, dưới đây là một khung hình của video; nên dùng cho phân cảnh có thời lượng gần bằng độ dài video]`,
+        text: `[Ảnh ID: "${p.id}" | Tên tệp: "${p.filename}" | ĐOẠN VIDEO dài ${len ? len.toFixed(1) : '?'} giây, dưới đây là một khung hình của video; nên dùng cho phân cảnh có thời lượng gần bằng độ dài video]`,
       });
-      const vb64 = await videoFrameJpegBase64(p.url);
-      if (vb64) parts.push({ inlineData: { mimeType: 'image/jpeg', data: vb64 } });
-      continue;
+    } else {
+      parts.push({ text: `[Ảnh ID: "${p.id}" | Tên tệp: "${p.filename}"]` });
     }
-    parts.push({ text: `[Ảnh ID: "${p.id}" | Tên tệp: "${p.filename}"]` });
-    const b64 = await imageToJpegBase64(p.url);
+    const b64 = encoded[i];
     if (b64) parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } });
-  }
+  });
   parts.push({ text: `${SYSTEM_PROMPT}\n\n=== NỘI DUNG FILE WORD CHÍNH THỨC ===\n${docText}` });
 
   let lastErr = '';
   let firstErr = '';
   let parsed: any = null;
   const models = await pickTextModels(key, ANALYZE_MODELS);
-  const reqBody = JSON.stringify({
-    contents: [{ role: 'user', parts }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA },
-  });
+  // Giảm mức "suy nghĩ" của mô hình để trả kết quả nhanh hơn (bỏ nếu mô hình không hỗ trợ)
+  const makeBody = (thinking: boolean) =>
+    JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: RESPONSE_SCHEMA,
+        temperature: 0.4,
+        ...(thinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
+      },
+    });
+  const bodyFast = makeBody(true);
+  const bodyPlain = makeBody(false);
+  const noThinking = new Set<string>();
   const post = (model: string) =>
     fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: reqBody,
+      body: noThinking.has(model) ? bodyPlain : bodyFast,
     });
   for (const model of models) {
     let res = await post(model);
+    if (res.status === 400) {
+      const t = await res.clone().text();
+      if (/thinking/i.test(t)) {
+        noThinking.add(model);
+        res = await post(model);
+      }
+    }
     // Quá tải tạm thời (503/500): chờ rồi thử lại tối đa 2 lần
     for (let attempt = 1; attempt <= 2 && (res.status === 503 || res.status === 500); attempt++) {
       await new Promise((r) => setTimeout(r, 2500 * attempt));
