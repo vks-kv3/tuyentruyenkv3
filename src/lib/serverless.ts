@@ -104,6 +104,7 @@ NGUYÊN TẮC BẮT BUỘC:
 - TUYỆT ĐỐI KHÔNG tự ý bịa đặt, suy diễn, thêm bớt tên người, chức danh, cơ quan, địa danh, ngày tháng hay số liệu không có trong file Word.
 - Giữ nguyên chính xác tên cơ quan, đơn vị, chức danh, họ tên và nội dung quan trọng từ tài liệu gốc.
 - Lời dẫn bản tin (narration) phải viết theo văn phong phát thanh viên truyền hình Việt Nam: trang trọng, mạch lạc, súc tích, dễ đọc thành tiếng (tránh viết tắt khó đọc như "VKSND" nếu cần đọc rõ là "Viện Kiểm sát nhân dân", tránh ký hiệu lạ).
+- Giữ nguyên chính xác từng chữ của họ tên người, chức danh, địa danh, tên cơ quan như trong bài gốc (đủ dấu, không viết tắt họ tên). Viết đúng thuật ngữ ngành: "kiểm sát" (Viện kiểm sát, Kiểm sát viên, Đoàn kiểm sát, kiểm sát trực tiếp), tuyệt đối không viết thành "kiểm soát"; viết đầy đủ chữ viết tắt và ngày tháng bằng chữ số rõ ràng.
 - Tốc độ đọc chuẩn là 130–145 từ/phút (~2.2–2.4 từ/giây). Mỗi phân cảnh kéo dài khoảng 4–7 giây (tương ứng khoảng 10–20 từ mỗi cảnh) hoặc dài hơn một chút nếu đoạn lời dẫn dài, sao cho toàn bộ bài viết được truyền tải đầy đủ, logic.
 - Phân cảnh cuối cùng (isClosingScene = true) ưu tiên chọn ảnh tập thể đơn vị hoặc ảnh toàn cảnh tiêu biểu kết thúc sự kiện.
 - Nếu một bức ảnh rõ ràng có nhân vật đang phát biểu/chủ trì được xác nhận tên và chức danh trong file Word, có thể điền personTag (show: true) với đúng họ tên và chức danh trong tài liệu; nếu không chắc chắn ai trong ảnh, đặt show: false và chuỗi rỗng.`;

@@ -10,7 +10,9 @@ import {
   getBrowserGeminiKey,
   respeedClips,
   setBrowserGeminiKey,
+  takeReadingNotes,
 } from '../lib/browserTts';
+import { getCheckReading, getReadingDict, setCheckReading, setReadingDict } from '../lib/readingText';
 import { hasServer, localBgmUrl } from '../lib/serverless';
 
 interface VoiceAudioPanelProps {
@@ -112,6 +114,8 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
     setPanelMsg(null);
     onUpdateProject({ voiceName: id });
   };
+  const [checkReading, setCheckReadingState] = useState(() => getCheckReading());
+  const [readingDict, setReadingDictState] = useState(() => getReadingDict());
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [keyInput, setKeyInput] = useState(() => getBrowserGeminiKey());
   const [pendingPreview, setPendingPreview] = useState<VoiceOption | null>(null);
@@ -315,6 +319,13 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
       ensureBrowserTts();
       const r = await browserTts(project.voiceName, scene.narration, project.voiceSpeed);
       data = { audioUrl: r.url, durationSec: r.durationSec };
+      const notes = takeReadingNotes();
+      if (notes.length) {
+        setPanelMsg({
+          kind: 'info',
+          text: `Cảnh ${scene.sceneIndex}: đã đọc lại 3 lượt nhưng vẫn nghi đọc chưa chuẩn ${notes.join('; ')}. Anh/chị nghe lại; nếu sai, thêm cách đọc vào "Từ điển cách đọc" rồi bấm tạo lại cảnh này.`,
+        });
+      }
     } else {
       const res = await fetch('/api/generate-tts', {
         method: 'POST',
@@ -382,10 +393,16 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
           if (/khóa|Vbee|không hợp lệ/i.test(lastErr)) break;
         }
       }
+      const notes = takeReadingNotes();
       if (failed.length) {
         const text = `Chưa tạo được giọng đọc cho ${failed.join(', ')}: ${lastErr}`;
         setPanelMsg({ kind: 'error', text });
         onError(text);
+      } else if (notes.length) {
+        setPanelMsg({
+          kind: 'info',
+          text: `Đã tự nghe lại và đọc lại, nhưng còn nghi đọc chưa chuẩn: ${notes.join('; ')}. Anh/chị nghe lại các cảnh này; nếu sai, thêm cách đọc vào "Từ điển cách đọc" rồi tạo lại riêng cảnh đó.`,
+        });
       } else if (emptyScenes.length) {
         setPanelMsg({
           kind: 'info',
@@ -543,6 +560,47 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
                     <span className="block text-[10px] text-slate-400">{sp.spm} tiếng/phút</span>
                   </button>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {noServer && (
+            <div className="rounded-lg border border-slate-800 bg-[#0B1120] p-3 space-y-2">
+              <label className="flex items-start gap-2 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={checkReading}
+                  onChange={(e) => {
+                    setCheckReadingState(e.target.checked);
+                    setCheckReading(e.target.checked);
+                  }}
+                />
+                <span>
+                  Tự nghe lại để soát lỗi đọc
+                  <span className="block text-[11px] text-slate-400 leading-relaxed">
+                    Sau khi đọc, Gemini nghe lại bản đọc; nếu đọc sai "kiểm sát" thành "kiểm soát" hoặc sai họ tên thì tự đọc lại (tối đa 3 lượt). Tạo giọng chậm hơn một chút.
+                  </span>
+                </span>
+              </label>
+              <div>
+                <div className="text-xs text-slate-400 mb-1">
+                  Từ điển cách đọc (mỗi dòng: <span className="text-slate-200">chữ viết = cách đọc</span>)
+                </div>
+                <textarea
+                  rows={3}
+                  value={readingDict}
+                  onChange={(e) => {
+                    setReadingDictState(e.target.value);
+                    setReadingDict(e.target.value);
+                  }}
+                  placeholder={'TTHC = thủ tục hành chính\nTBRKN = thông báo rút kinh nghiệm'}
+                  className="w-full rounded-lg bg-[#060B16] border border-slate-800 px-3 py-2 text-xs text-slate-200 leading-relaxed focus:outline-none focus:border-blue-500"
+                />
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Chữ viết tắt thường gặp (VKSND, KSV, CQĐT, UBND, BLHS…) và ngày tháng (15/12/2026) đã tự đọc thành chữ đầy đủ.
+                  Thêm dòng ở đây khi một chữ viết tắt riêng hay một tên riêng cứ bị đọc sai: bên trái là chữ trong lời dẫn, bên phải là cách muốn đọc.
+                </p>
               </div>
             </div>
           )}

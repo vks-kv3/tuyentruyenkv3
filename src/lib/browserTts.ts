@@ -2,7 +2,8 @@
 // Gọi thẳng Gemini TTS bằng khóa Gemini người dùng tự nhập; khóa chỉ lưu trong trình duyệt của máy đó.
 
 import { voiceDelivery, findSimilarVoice } from './similarVoices';
-import { pickTtsModels } from './geminiModels';
+import { pickTextModels, pickTtsModels } from './geminiModels';
+import { getCheckReading, prepareForSpeech, pronunciationNote, readingIssues } from './readingText';
 import { changeTempo, countSyllables, levelVoice, splitTake, tempoFor, tightenPauses, type Pcm } from './voiceDsp';
 
 const KEY_STORAGE = 'tuyentruyenkv3.geminiKey';
@@ -123,8 +124,8 @@ export async function browserPreviewVoice(voiceName: string, text: string, spm: 
 
 /** Đọc một đoạn lời dẫn bằng Gemini TTS ngay trên trình duyệt. */
 export async function browserTts(voiceName: string, text: string, spm: number): Promise<VoiceClip> {
-  const raw = await speak(voiceName, [text]);
-  return finishClips([raw], [text], spm, ++groupSeq)[0];
+  const raw = await speakChecked(voiceName, [text]);
+  return finishClips([raw], [prepareForSpeech(text)], spm, ++groupSeq)[0];
 }
 
 /**
@@ -151,14 +152,102 @@ export async function browserTtsBulletin(
   }
   let done = 0;
   for (const batch of batches) {
-    const parts = splitTake(await speak(voiceName, batch), batch);
+    const spoken = batch.map(prepareForSpeech);
+    const parts = splitTake(await speakChecked(voiceName, batch), spoken);
     if (parts) {
-      for (const c of finishClips(parts, batch, spm, ++groupSeq)) onClip(done++, c);
+      for (const c of finishClips(parts, spoken, spm, ++groupSeq)) onClip(done++, c);
     } else {
       console.warn('Không tách được lượt đọc theo phân cảnh, chuyển sang đọc riêng từng cảnh.');
       for (const t of batch) onClip(done++, await browserTts(voiceName, t, spm));
     }
   }
+}
+
+/** Những chỗ còn nghi đọc sai sau khi đã đọc lại, để báo cho người dùng. */
+let READING_NOTES: string[] = [];
+export function takeReadingNotes(): string[] {
+  const out = READING_NOTES;
+  READING_NOTES = [];
+  return out;
+}
+
+/**
+ * Đọc rồi nghe lại bằng Gemini để soát lỗi đọc (từ hay nhầm như "kiểm sát" → "kiểm soát", họ tên).
+ * Có chỗ sai thì đọc lại, tối đa 3 lượt, giữ lượt ít lỗi nhất.
+ */
+async function speakChecked(voiceName: string, texts: string[]): Promise<Pcm> {
+  if (!getCheckReading()) return speak(voiceName, texts);
+  const spoken = texts.map(prepareForSpeech);
+  let best: { raw: Pcm; issues: string[] } | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let raw: Pcm;
+    try {
+      raw = await speak(voiceName, texts);
+    } catch (e) {
+      if (!best) throw e;
+      break; // hết lượt đọc lại (ví dụ hết hạn mức): giữ bản tốt nhất đã có
+    }
+    let issues: string[];
+    try {
+      issues = readingIssues(spoken, await transcribe(raw));
+    } catch (e) {
+      console.warn('Không nghe lại được để soát lỗi đọc:', e);
+      return best?.raw ?? raw;
+    }
+    if (issues.length) console.info(`Lượt đọc ${attempt + 1} nghi sai: ${issues.join('; ')}`);
+    if (!best || issues.length < best.issues.length) best = { raw, issues };
+    if (!best.issues.length) break;
+  }
+  if (best!.issues.length) {
+    const where = spoken.join(' ').slice(0, 40);
+    READING_NOTES.push(`${best!.issues.join(', ')} (đoạn "${where}…")`);
+  }
+  return best!.raw;
+}
+
+/** Gemini nghe lại âm thanh và chép đúng những gì đã đọc. */
+async function transcribe(raw: Pcm): Promise<string> {
+  const key = getBrowserGeminiKey();
+  // Hạ về 16 kHz cho nhẹ
+  const ratio = raw.rate / 16000;
+  const n = Math.floor(raw.pcm.length / ratio);
+  const pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) pcm[i] = raw.pcm[Math.floor(i * ratio)];
+  const wav = pcmToWav(new Uint8Array(pcm.buffer), 16000);
+  let bin = '';
+  for (let i = 0; i < wav.length; i += 0x8000) bin += String.fromCharCode(...wav.subarray(i, i + 0x8000));
+  const models = await pickTextModels(key, ['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
+  let lastErr = '';
+  for (const model of models.slice(0, 2)) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType: 'audio/wav', data: btoa(bin) } },
+              {
+                text:
+                  'Chép lại nguyên văn bằng chữ tiếng Việt những gì người đọc nói trong đoạn âm thanh, đúng từng âm đã nghe, ' +
+                  'kể cả khi đọc sai từ hoặc sai tên riêng (ví dụ nghe "kiểm soát" thì ghi "kiểm soát"). ' +
+                  'Không sửa lỗi, không đoán theo ngữ cảnh, không thêm lời bình. Chỉ trả về văn bản đã chép.',
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0 },
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) {
+      const text = (body?.candidates?.[0]?.content?.parts || []).map((p: any) => p.text || '').join(' ');
+      if (text.trim()) return text;
+    }
+    lastErr = body?.error?.message || `HTTP ${res.status}`;
+  }
+  throw new Error(lastErr || 'không có kết quả');
 }
 
 /** Gọi Gemini TTS đọc các đoạn liền nhau trong một lượt; trả âm thanh gốc chưa xử lý. */
@@ -170,7 +259,8 @@ async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
   const voice = similar ? similar.geminiVoice : voiceName;
   const fallback = similar ? similar.fallbackVoice : voiceName;
 
-  const lines = texts.map((t) => t.replace(/[<>]/g, ' ').trim());
+  const lines = texts.map((t) => prepareForSpeech(t).replace(/[<>]/g, ' ').trim());
+  const style = `${voiceDelivery(voiceName)}. ${pronunciationNote(lines)}`;
   // Dòng 3.8 trở lên có ô riêng cho phong cách đọc và thẻ nghỉ, không bị đọc thành tiếng.
   // Dòng cũ hơn chỉ nhận đúng lời dẫn, vì kèm hướng dẫn thì dễ bị đọc lẫn vào bản tin.
   const post = (model: string, v: string, directed: boolean) =>
@@ -183,7 +273,7 @@ async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
             role: 'user',
             parts: [
               directed
-                ? { text: lines.join('\n<long pause>\n'), speechMetadata: { style: voiceDelivery(voiceName) } }
+                ? { text: lines.join('\n<long pause>\n'), speechMetadata: { style } }
                 : { text: lines.join('\n\n') },
             ],
           },
