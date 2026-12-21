@@ -46,6 +46,7 @@ export const CONFUSABLE: Array<[string, string]> = [
   ['kiểm sát', 'kiểm soát'],
   ['công tố', 'công tác'],
   ['bị can', 'bị cáo'],
+  ['tiếp thu', 'tiếp thủ'],
 ];
 
 /** Các họ phổ biến, để nhận ra họ tên người trong lời dẫn. */
@@ -152,7 +153,7 @@ export function pronunciationNote(texts: string[]): string {
   );
   let note =
     'Read the Vietnamese text exactly as written, word for word, with correct tones; never replace a word with a similar-sounding or more common word';
-  if (words.length) note += `; keep these legal terms exactly: ${words.join(', ')}`;
+  if (words.length) note += `; keep these words with exactly their written tones: ${words.join(', ')}`;
   if (names.length) note += `; pronounce these personal names syllable by syllable exactly as spelled: ${names.join(', ')}`;
   return note;
 }

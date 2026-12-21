@@ -27,7 +27,7 @@ const INITIAL_PROJECT: BroadcastProject = {
   // Logo ngành Kiểm sát nhân dân mặc định (có thể thay bằng logo khác ở bước 01)
   logoUrl: `${import.meta.env.BASE_URL}logo-vks.png`,
   voiceName: 'Charon',
-  voiceSpeed: 265,
+  voiceSpeed: 290,
   bgmVolume: 0.12,
   bgmEnabled: true,
   resolution: '1080p',
