@@ -58,7 +58,37 @@ function retryDelaySec(body: any): number | null {
   return m2 ? Math.ceil(Number(m2[1])) : null;
 }
 
-const LOCKED = new Map<string, [string, string]>();
+// Giữ cố định mô hình + giọng đã dùng cho từng giọng, lưu trên máy để các lần sau (kể cả khi tải lại trang) cùng một chất giọng
+const LOCK_STORAGE = 'tuyentruyenkv3.ttsLock';
+const LOCKED = {
+  get(id: string): [string, string] | undefined {
+    try {
+      return JSON.parse(localStorage.getItem(LOCK_STORAGE) || '{}')[id];
+    } catch {
+      return undefined;
+    }
+  },
+  set(id: string, combo: [string, string]) {
+    try {
+      const all = JSON.parse(localStorage.getItem(LOCK_STORAGE) || '{}');
+      all[id] = combo;
+      localStorage.setItem(LOCK_STORAGE, JSON.stringify(all));
+    } catch {
+      // bỏ qua
+    }
+  },
+  delete(id: string) {
+    try {
+      const all = JSON.parse(localStorage.getItem(LOCK_STORAGE) || '{}');
+      delete all[id];
+      localStorage.setItem(LOCK_STORAGE, JSON.stringify(all));
+    } catch {
+      // bỏ qua
+    }
+  },
+};
+/** Hạt giống cố định để mỗi lần đọc ra cùng một chất giọng, nhịp đọc. */
+const VOICE_SEED = 20261216;
 
 /** Lấy dữ liệu PCM 16-bit mono từ file WAV. */
 function wavPcm(b: Uint8Array): { pcm: Int16Array; rate: number } {
@@ -182,7 +212,7 @@ async function speakChecked(voiceName: string, texts: string[]): Promise<Pcm> {
   for (let attempt = 0; attempt < 3; attempt++) {
     let raw: Pcm;
     try {
-      raw = await speak(voiceName, texts);
+      raw = await speak(voiceName, texts, attempt);
     } catch (e) {
       if (!best) throw e;
       break; // hết lượt đọc lại (ví dụ hết hạn mức): giữ bản tốt nhất đã có
@@ -200,7 +230,8 @@ async function speakChecked(voiceName: string, texts: string[]): Promise<Pcm> {
   }
   if (best!.issues.length) {
     const where = spoken.join(' ').slice(0, 40);
-    READING_NOTES.push(`${best!.issues.join(', ')} (đoạn "${where}…")`);
+    const shown = best!.issues.slice(0, 5).join(', ') + (best!.issues.length > 5 ? '…' : '');
+    READING_NOTES.push(`${shown} (đoạn "${where}…")`);
   }
   return best!.raw;
 }
@@ -250,8 +281,19 @@ async function transcribe(raw: Pcm): Promise<string> {
   throw new Error(lastErr || 'không có kết quả');
 }
 
+/** Lấy âm thanh PCM từ kết quả Gemini TTS. */
+function toPcm(body: any): Pcm {
+  const inline = body?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData)?.inlineData;
+  if (!inline?.data) throw new Error('Gemini không trả về âm thanh.');
+  const bytes = Uint8Array.from(atob(inline.data), (c) => c.charCodeAt(0));
+  const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+  if (isWav) return wavPcm(bytes);
+  const rate = Number(/rate=(\d+)/.exec(inline.mimeType || '')?.[1] || 24000);
+  return { pcm: new Int16Array(bytes.buffer.slice(0, bytes.byteLength & ~1)), rate };
+}
+
 /** Gọi Gemini TTS đọc các đoạn liền nhau trong một lượt; trả âm thanh gốc chưa xử lý. */
-async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
+async function speak(voiceName: string, texts: string[], take = 0): Promise<Pcm> {
   const key = getBrowserGeminiKey();
   if (!key) throw new Error('Chưa nhập khóa Gemini.');
 
@@ -260,9 +302,11 @@ async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
   const fallback = similar ? similar.fallbackVoice : voiceName;
 
   const lines = texts.map((t) => prepareForSpeech(t).replace(/[<>]/g, ' ').trim());
-  const style = `${voiceDelivery(voiceName)}. ${pronunciationNote(lines)}`;
+  // Phong cách đọc phải giống hệt nhau ở mọi lần đọc, nên không đưa nội dung thay đổi theo bài vào đây
+  const style = `${voiceDelivery(voiceName)}. ${pronunciationNote()}`;
   // Dòng 3.8 trở lên có ô riêng cho phong cách đọc và thẻ nghỉ, không bị đọc thành tiếng.
   // Dòng cũ hơn chỉ nhận đúng lời dẫn, vì kèm hướng dẫn thì dễ bị đọc lẫn vào bản tin.
+  let useSeed = true;
   const post = (model: string, v: string, directed: boolean) =>
     fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
@@ -280,6 +324,7 @@ async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
         ],
         generationConfig: {
           responseModalities: ['AUDIO'],
+          ...(useSeed ? { seed: VOICE_SEED + take } : {}),
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v } } },
         },
       }),
@@ -287,6 +332,10 @@ async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
   const call = async (model: string, v: string) => {
     const directed = Number(/gemini-(\d+(?:\.\d+)?)/.exec(model)?.[1] || 0) >= 3.8;
     let res = await post(model, v, directed);
+    if (res.status === 400 && useSeed && /seed/i.test(await res.clone().text())) {
+      useSeed = false;
+      res = await post(model, v, directed);
+    }
     if (directed && res.status === 400) {
       const msg = await res.clone().text();
       if (/speech_?metadata/i.test(msg)) res = await post(model, v, false);
@@ -296,7 +345,18 @@ async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
   };
 
   // Giữ cố định mô hình + giọng đã dùng được cho giọng này, để mọi phân cảnh cùng một giọng
-  const lockedCombo = LOCKED.get(voiceName);
+  let lockedCombo = LOCKED.get(voiceName);
+  // Mô hình đã khóa bị Google ngừng cung cấp: bỏ khóa để chọn lại
+  if (lockedCombo) {
+    const probe = await call(lockedCombo[0], lockedCombo[1]);
+    const gone = probe.status === 404 || /no longer available|not found|not supported/i.test(JSON.stringify(probe.body?.error || ''));
+    if (gone) {
+      LOCKED.delete(voiceName);
+      lockedCombo = undefined;
+    } else if (probe.ok) {
+      return toPcm(probe.body);
+    }
+  }
   const models = lockedCombo ? [] : await pickTtsModels(key, MODELS);
   const combos: Array<[string, string]> = lockedCombo
     ? [lockedCombo]
@@ -320,14 +380,9 @@ async function speak(voiceName: string, texts: string[]): Promise<Pcm> {
         }
       }
       if (r.ok) {
-        const inline = r.body?.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData)?.inlineData;
-        if (!inline?.data) throw new Error('Gemini không trả về âm thanh.');
+        const out = toPcm(r.body);
         LOCKED.set(voiceName, [model, v]);
-        const bytes = Uint8Array.from(atob(inline.data), (c) => c.charCodeAt(0));
-        const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
-        if (isWav) return wavPcm(bytes);
-        const rate = Number(/rate=(\d+)/.exec(inline.mimeType || '')?.[1] || 24000);
-        return { pcm: new Int16Array(bytes.buffer.slice(0, bytes.byteLength & ~1)), rate };
+        return out;
       }
       // Giữ lỗi hạn mức làm lỗi chính để báo cho người dùng
       if (!(last && last.status !== 404 && (r.status === 404 || /no longer available/i.test(JSON.stringify(r.body))))) last = { ...r, model };

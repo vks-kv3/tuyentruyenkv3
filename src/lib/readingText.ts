@@ -30,6 +30,8 @@ const ABBR: Array<[string, string]> = [
   ['CĐS', 'chuyển đổi số'],
   ['CNTT', 'công nghệ thông tin'],
   ['TNCS', 'Thanh niên Cộng sản'],
+  ['CAND', 'Công an nhân dân'],
+  ['CA', 'Công an'],
   ['Đ/c', 'Đồng chí'],
   ['đ/c', 'đồng chí'],
 ];
@@ -144,18 +146,16 @@ export function findPersonNames(text: string): string[] {
   return [...out];
 }
 
-/** Gợi ý cách đọc gửi kèm (không bị đọc thành tiếng) cho mô hình có ô phong cách đọc riêng. */
-export function pronunciationNote(texts: string[]): string {
-  const all = texts.join(' ');
-  const names = findPersonNames(all);
-  const words = CONFUSABLE.filter(([right]) => all.toLowerCase().includes(right)).map(
-    ([right, wrong]) => `"${right}" (never "${wrong}")`
+/**
+ * Lời dặn cách đọc gửi kèm (không bị đọc thành tiếng). Luôn giữ nguyên một câu cho mọi lần đọc,
+ * vì đổi lời dặn theo từng bài làm chất giọng, nhịp đọc giữa các lần khác nhau.
+ */
+export function pronunciationNote(): string {
+  return (
+    'Read the Vietnamese text exactly as written, word by word, with the correct tone of every syllable; ' +
+    'never replace a word with a similar-sounding or more common word (e.g. "kiểm sát" is never "kiểm soát", "tiếp thu" is never "tiếp thủ"); ' +
+    'pronounce names of people, places and agencies (e.g. Công an tỉnh Quảng Trị) clearly and exactly as spelled'
   );
-  let note =
-    'Read the Vietnamese text exactly as written, word for word, with correct tones; never replace a word with a similar-sounding or more common word';
-  if (words.length) note += `; keep these words with exactly their written tones: ${words.join(', ')}`;
-  if (names.length) note += `; pronounce these personal names syllable by syllable exactly as spelled: ${names.join(', ')}`;
-  return note;
 }
 
 const norm = (s: string) =>
@@ -177,7 +177,51 @@ const count = (hay: string, needle: string) => {
   return n;
 };
 
-/** So bản nghe lại với lời dẫn, trả các chỗ nghi đọc sai (từ hay nhầm, họ tên). */
+/** Bỏ các tiếng chỉ số (viết bằng chữ số hay bằng chữ), vì bản nghe lại có thể ghi số theo cách khác. */
+const NUMBER_WORDS = new Set(
+  'không một hai ba bốn năm sáu bảy tám chín mười mươi mốt tư lăm nhăm linh lẻ trăm nghìn ngàn triệu tỷ tỉ phần trăm'.split(' ')
+);
+/** Khóa so sánh của một tiếng: bỏ khác biệt vị trí đặt dấu (hoà / hòa), giữ đúng thanh điệu. */
+function syllableKey(w: string): string {
+  const d = w.normalize('NFD');
+  const tone = (/[\u0300\u0301\u0303\u0309\u0323]/.exec(d) || [''])[0];
+  return d.replace(/[\u0300\u0301\u0303\u0309\u0323]/g, '').normalize('NFC') + (tone ? `#${tone.charCodeAt(0)}` : '');
+}
+const syllables = (s: string) =>
+  norm(s)
+    .split(' ')
+    .filter((w) => w && !/\d/.test(w) && !NUMBER_WORDS.has(w))
+    .map((w) => ({ w, k: syllableKey(w) }));
+
+/** Các cụm tiếng trong lời dẫn không có trong bản nghe lại (so khớp theo thứ tự). */
+function missingRuns(target: Array<{ w: string; k: string }>, heard: Array<{ w: string; k: string }>): string[] {
+  const n = target.length;
+  const m = heard.length;
+  const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[i][j] = target[i].k === heard[j].k ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const runs: string[] = [];
+  let cur: string[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n) {
+    if (j < m && target[i].k === heard[j].k) {
+      if (cur.length) runs.push(cur.join(' '));
+      cur = [];
+      i++;
+      j++;
+    } else if (j < m && dp[i][j + 1] >= dp[i + 1][j]) j++;
+    else {
+      cur.push(target[i].w);
+      i++;
+    }
+  }
+  if (cur.length) runs.push(cur.join(' '));
+  return runs;
+}
+
+/** So bản nghe lại với lời dẫn, trả các chỗ nghi đọc sai: từ hay nhầm, họ tên và mọi tiếng bị đọc khác. */
 export function readingIssues(texts: string[], heard: string): string[] {
   const target = norm(texts.join(' '));
   const got = ` ${norm(heard)} `;
@@ -186,10 +230,10 @@ export function readingIssues(texts: string[], heard: string): string[] {
     const want = count(` ${target} `, ` ${right} `);
     if (!want) continue;
     const wrongHeard = count(got, ` ${wrong} `) - count(` ${target} `, ` ${wrong} `);
-    if (wrongHeard > 0 || count(got, ` ${right} `) < want) issues.push(`"${right}" bị đọc thành "${wrong}"`);
+    if (wrongHeard > 0) issues.push(`"${right}" bị đọc thành "${wrong}"`);
   }
-  for (const name of findPersonNames(texts.join(' '))) {
-    if (!got.includes(` ${norm(name)} `)) issues.push(`họ tên "${name}"`);
+  for (const run of missingRuns(syllables(texts.join(' ')), syllables(heard))) {
+    if (!issues.some((x) => x.includes(run))) issues.push(`"${run}"`);
   }
   return issues;
 }
