@@ -286,7 +286,7 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
           />
           <p className="text-xs text-slate-400">
             {spoken.length
-              ? `Thời lượng bài đọc khoảng ${clock(expectedSec)}`
+              ? `Thời lượng bài đọc khoảng ${clock(expectedSec)} · cần ít nhất ${spoken.length} lượt đọc Gemini`
               : 'Chữ viết tắt của ngành (VKSND, KSV, CQĐT…) và ngày tháng được tự đọc thành chữ đầy đủ.'}
           </p>
           <p className="text-xs text-amber-200/90">

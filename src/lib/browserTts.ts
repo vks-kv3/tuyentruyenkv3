@@ -87,6 +87,23 @@ const LOCKED = {
     }
   },
 };
+/**
+ * Bỏ ghim nếu giọng đang bị ghim vào mô hình dự phòng (do trước đó bản đầy đủ hết lượt),
+ * để bài mới được đọc bằng bản tốt nhất. Chỉ gọi khi bắt đầu bài mới, không gọi giữa bài.
+ */
+export function releaseFallbackLock(voiceName: string): void {
+  const lock = LOCKED.get(voiceName);
+  if (lock && lock[0] !== MODELS[0]) LOCKED.delete(voiceName);
+}
+
+function waitText(sec: number): string {
+  if (sec < 90) return `khoảng ${sec} giây nữa`;
+  if (sec < 5400) return `khoảng ${Math.ceil(sec / 60)} phút nữa`;
+  const at = new Date(Date.now() + sec * 1000);
+  const time = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
+  return `sau ${time}${at.getDate() === new Date().getDate() ? ' hôm nay' : ` ngày ${at.getDate()}/${at.getMonth() + 1}`}`;
+}
+
 /** Hạt giống cố định để mỗi lần đọc ra cùng một chất giọng, nhịp đọc. */
 const VOICE_SEED = 20261216;
 
@@ -231,7 +248,8 @@ export async function readChecked(
   if (!getCheckReading()) return { raw: await speak(voiceName, texts, seed, steady), issueCount: 0 };
   const spoken = texts.map(prepareForSpeech);
   let best: { raw: Pcm; issues: string[] } | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // Bài dài cần nhiều lượt nên chỉ đọc lại một lần, để dành hạn mức
+  for (let attempt = 0; attempt < (steady ? 2 : 3); attempt++) {
     let raw: Pcm;
     try {
       if (attempt) onStep?.('read');
@@ -429,10 +447,13 @@ async function speak(voiceName: string, texts: string[], take = 0, steady = fals
   if (last?.status === 429) {
     const zero = /limit:\s*0\b/.test(msg);
     const delay = retryDelaySec(last.body);
+    const limit = /limit:\s*(\d+)/.exec(msg)?.[1];
+    const daily = /PerDay/i.test(JSON.stringify(last.body)) || (delay ?? 0) > 3600;
+    console.info('Hạn mức Gemini:', msg);
     throw new Error(
       zero
         ? `Khóa Gemini này chưa có hạn mức cho mô hình đọc giọng (${last.model}). Cần bật thanh toán (billing) cho dự án của khóa trong Google AI Studio, hoặc dùng khóa của dự án đã bật thanh toán. Chi tiết: ${msg.slice(0, 300)}`
-        : `Khóa Gemini đã hết lượt đọc giọng trong lúc này (${last.model})${delay ? `, thử lại sau khoảng ${delay} giây` : ', thử lại sau ít phút'}. Chi tiết: ${msg.slice(0, 300)}`
+        : `Khóa Gemini đã hết lượt đọc giọng ${daily ? 'của hôm nay' : 'trong lúc này'} (${last.model}${limit ? `, tối đa ${limit} lượt${daily ? '/ngày' : ''}` : ''}). Đọc tiếp được ${delay ? waitText(delay) : 'sau ít phút'}${daily ? ', hoặc bật thanh toán cho khóa này trong Google AI Studio để có thêm lượt' : ''}.`
     );
   }
   if (/high demand|overloaded|unavailable/i.test(msg)) {

@@ -1,7 +1,7 @@
 // Chuyển văn bản thành giọng nói (dùng độc lập với bản tin): đọc cả bài thành một bản âm thanh liền,
 // giữ một chất giọng từ đầu đến cuối, và xuất WAV hoặc MP3 ngay trên trình duyệt.
 
-import { readChecked, type CheckedTake } from './browserTts';
+import { readChecked, releaseFallbackLock, type CheckedTake } from './browserTts';
 import { prepareForSpeech } from './readingText';
 import { wavFromPcm16 } from './serverless';
 import { changeTempo, countSyllables, levelVoice, tempoFor, tightenPauses, type Pcm } from './voiceDsp';
@@ -98,7 +98,9 @@ export interface WholeReading {
 export class StoppedError extends Error {}
 
 const PARALLEL = 3;
-const MAX_RETAKES = 2;
+const MAX_RETAKES = 1;
+// Lệch dưới mức này thì chỉnh cao độ, âm sắc là đủ; quá mức này mới tốn thêm lượt đọc lại
+const RETAKE_AT = 2;
 /** Các lượt đã đọc, để khi hết hạn mức hoặc dừng giữa chừng thì lần sau làm tiếp. */
 const TAKES = new Map<string, CheckedTake>();
 const takeKey = (voice: string, spoken: string, seed: number) => `${voice}::${seed}::${spoken}`;
@@ -175,6 +177,7 @@ export async function readWhole(
   };
 
   report();
+  if (!kept.some(Boolean)) releaseFallbackLock(voice);
   // Lượt đầu chạy một mình để chốt mô hình và giọng, các lượt sau dùng đúng như vậy
   await readOne(0);
   await runAll(texts.slice(1).map((_, k) => () => readOne(k + 1)));
@@ -194,7 +197,7 @@ export async function readWhole(
     gapBefore = Math.max(...prints.map((p) => gapScore(p, ref)));
 
     // Lượt nào lệch giọng rõ thì đọc lại, giữ lượt gần giọng chuẩn nhất
-    const off = prints.map((p, i) => ({ i, g: gapScore(p, ref) })).filter((x) => x.g > 1);
+    const off = prints.map((p, i) => ({ i, g: gapScore(p, ref) })).filter((x) => x.g > RETAKE_AT);
     if (off.length) {
       phase = `Đang đọc lại ${off.length} chỗ bị lệch giọng`;
       let fixed = 0;
@@ -202,7 +205,7 @@ export async function readWhole(
       try {
         await runAll(
           off.map(({ i }) => async () => {
-            for (let r = 1; r <= MAX_RETAKES && gapScore(prints[i], ref) > 1 && !isStopped(); r++) {
+            for (let r = 1; r <= MAX_RETAKES && gapScore(prints[i], ref) > RETAKE_AT && !isStopped(); r++) {
               const s = seed + r * 10;
               const key = takeKey(voice, spoken[i], s);
               const again = TAKES.get(key) ?? (await readChecked(voice, [texts[i]], { seed: s, steady: true }));
