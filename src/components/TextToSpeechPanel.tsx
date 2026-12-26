@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Download, FileText, Loader2, Mic, Play, RefreshCw, Square } from 'lucide-react';
-import { browserTts, getBrowserGeminiKey, respeedClips, setBrowserGeminiKey, takeReadingNotes } from '../lib/browserTts';
+import { AlertCircle, Download, FileText, Mic, Play, RefreshCw, Square } from 'lucide-react';
+import { getBrowserGeminiKey, setBrowserGeminiKey } from '../lib/browserTts';
 import {
   READING_SETTINGS_EVENT,
   getCheckReading,
@@ -11,8 +11,19 @@ import {
 } from '../lib/readingText';
 import { localUpload } from '../lib/serverless';
 import { SIMILAR_VOICES } from '../lib/similarVoices';
-import { clipPcm, joinPcm, mp3Blob, safeName, saveBlob, splitForSpeech, wavBlob, type SplitMode } from '../lib/textToSpeech';
-import { countSyllables } from '../lib/voiceDsp';
+import {
+  StoppedError,
+  mp3Blob,
+  planTakes,
+  readWhole,
+  renderWhole,
+  safeName,
+  saveBlob,
+  wavBlob,
+  type ReadProgress,
+  type WholeReading,
+} from '../lib/textToSpeech';
+import { countSyllables, type Pcm } from '../lib/voiceDsp';
 
 const PREFS = 'tuyentruyenkv3.ttsTool';
 
@@ -31,14 +42,8 @@ const SPEEDS = [
   { spm: 290, label: 'Nhanh' },
 ];
 
-interface Clip {
-  url: string;
-  durationSec: number;
-  notes: string[];
-}
-
-function loadPrefs(): { voice: string; spm: number; mode: SplitMode } {
-  let p: { voice?: string; spm?: number; mode?: SplitMode } = {};
+function loadPrefs(): { voice: string; spm: number } {
+  let p: { voice?: string; spm?: number } = {};
   try {
     p = JSON.parse(localStorage.getItem(PREFS) || '{}');
   } catch {
@@ -47,7 +52,6 @@ function loadPrefs(): { voice: string; spm: number; mode: SplitMode } {
   return {
     voice: VOICES.some((v) => v.id === p.voice) ? p.voice! : 'Charon',
     spm: SPEEDS.some((s) => s.spm === p.spm) ? p.spm! : 215,
-    mode: p.mode === 'paragraph' ? 'paragraph' : 'auto',
   };
 }
 
@@ -56,41 +60,60 @@ function clock(sec: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** Âm thanh được nhớ theo giọng và chữ sẽ đọc, nên sửa một đoạn thì chỉ đoạn đó phải đọc lại. */
-const clipKey = (voice: string, text: string) => `${voice}::${prepareForSpeech(text)}`;
+const SAMPLE = 'Viện kiểm sát nhân dân khu vực 3, tỉnh Quảng Trị trân trọng báo cáo tóm tắt kết quả công tác năm 2026.';
+
+/** Bài đã đọc xong; `source` cho biết bản này đọc từ chữ nào, giọng nào. */
+interface Result {
+  source: string;
+  reading: WholeReading;
+  pcm: Pcm;
+  url: string;
+  tookSec: number;
+}
 
 export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => {
   const [prefs, setPrefs] = useState(loadPrefs);
-  const { voice, spm, mode } = prefs;
+  const { voice, spm } = prefs;
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
-  const [clips, setClips] = useState<Record<string, Clip>>({});
-  const [running, setRunning] = useState<{ done: number; total: number; index: number } | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
+  const [job, setJob] = useState<(ReadProgress & { kind: 'whole' | 'sample'; startedAt: number }) | null>(null);
+  const [now, setNow] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  const [seed, setSeed] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [keyInput, setKeyInput] = useState(getBrowserGeminiKey);
   const [hasKey, setHasKey] = useState(() => Boolean(getBrowserGeminiKey()));
   const [showKey, setShowKey] = useState(false);
   const [check, setCheck] = useState(getCheckReading);
   const [dict, setDict] = useState(getReadingDict);
-  const [playing, setPlaying] = useState<string | null>(null);
-  const [merged, setMerged] = useState<{ url: string; durationSec: number } | null>(null);
+  const [samplePlaying, setSamplePlaying] = useState(false);
   const [exporting, setExporting] = useState<string | null>(null);
   const [percent, setPercent] = useState(0);
   const stopRef = useRef(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const clipAudio = useRef<HTMLAudioElement | null>(null);
-  const mergedAudio = useRef<HTMLAudioElement | null>(null);
+  const sampleUrl = useRef('');
+  const sampleAudio = useRef<HTMLAudioElement | null>(null);
+  const wholeAudio = useRef<HTMLAudioElement | null>(null);
 
-  // dict nằm trong danh sách phụ thuộc vì khóa nhớ tính theo cách đọc sau khi áp dụng từ điển
-  const units = useMemo(
-    () => splitForSpeech(text, mode).map((t) => ({ text: t, key: clipKey(voice, t) })),
-    [text, mode, voice, dict]
-  );
-  const syllables = useMemo(() => units.reduce((s, u) => s + countSyllables(prepareForSpeech(u.text)), 0), [units]);
-  const ready = units.filter((u) => clips[u.key]);
-  const allReady = units.length > 0 && ready.length === units.length;
-  const busy = Boolean(running || exporting);
-  const gapSec = mode === 'paragraph' ? 0.6 : 0.4;
+  // dict nằm trong danh sách phụ thuộc vì cách đọc thay đổi theo từ điển
+  const spoken = useMemo(() => planTakes(text).map(prepareForSpeech), [text, dict]);
+  const expectedSec = useMemo(() => (spoken.reduce((s, t) => s + countSyllables(t), 0) / spm) * 60, [spoken, spm]);
+  const source = `${voice}::${seed}::${spoken.join('\n')}`;
+  const fresh = result?.source === source;
+  const busy = Boolean(job || exporting);
+
+  // Đồng hồ chạy thật trong lúc đọc
+  useEffect(() => {
+    if (!job) return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('beforeunload', warn);
+    };
+  }, [Boolean(job)]);
 
   const updatePrefs = (patch: Partial<typeof prefs>) => {
     const next = { ...prefs, ...patch };
@@ -116,30 +139,10 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
       setKeyInput(getBrowserGeminiKey());
       setHasKey(Boolean(getBrowserGeminiKey()));
     } else {
-      clipAudio.current?.pause();
-      mergedAudio.current?.pause();
+      sampleAudio.current?.pause();
+      wholeAudio.current?.pause();
     }
   }, [active]);
-
-  // Ghép bản nghe toàn bài mỗi khi đã đủ các đoạn
-  const mergeKey = allReady && !running ? units.map((u) => clips[u.key].url).join('|') + gapSec : '';
-  useEffect(() => {
-    setMerged(null);
-    if (!mergeKey) return;
-    let cancelled = false;
-    let url = '';
-    (async () => {
-      const pcm = joinPcm(await Promise.all(units.map((u) => clipPcm(clips[u.key].url))), gapSec);
-      if (cancelled) return;
-      url = URL.createObjectURL(wavBlob(pcm));
-      setMerged({ url, durationSec: pcm.pcm.length / pcm.rate });
-    })().catch((e) => !cancelled && setMsg(e instanceof Error ? e.message : 'Không ghép được các đoạn.'));
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mergeKey]);
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
@@ -154,74 +157,79 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
     }
   };
 
-  const speakUnits = async (list: typeof units) => {
+  const run = async (kind: 'whole' | 'sample', useSeed = seed) => {
     if (!getBrowserGeminiKey()) {
       setShowKey(true);
       setMsg('Cần nhập khóa Gemini trước khi tạo giọng đọc.');
       return;
     }
     setMsg(null);
-    clipAudio.current?.pause();
-    mergedAudio.current?.pause();
+    setStopping(false);
+    sampleAudio.current?.pause();
+    wholeAudio.current?.pause();
     stopRef.current = false;
-    let done = 0;
+    const startedAt = Date.now();
+    setNow(startedAt);
+    const onProgress = (p: ReadProgress) => setJob({ ...p, kind, startedAt });
     try {
-      for (const u of list) {
-        if (stopRef.current) break;
-        setRunning({ done, total: list.length, index: units.indexOf(u) });
-        takeReadingNotes();
-        const c = await browserTts(voice, u.text, spm);
-        const notes = takeReadingNotes();
-        setClips((prev) => ({ ...prev, [u.key]: { ...c, notes } }));
-        done++;
+      const reading = await readWhole(voice, kind === 'sample' ? SAMPLE : text, {
+        seed: useSeed,
+        isStopped: () => stopRef.current,
+        onProgress,
+      });
+      const audioSec = reading.parts.reduce((s, p) => s + p.pcm.length / p.rate, 0);
+      const pcm = await renderWhole(reading, spm, () => onProgress({ ratio: 1, audioSec, resumedRatio: 0, resumedSec: 0, phase: 'Đang ghép thành một bài' }));
+      const url = URL.createObjectURL(wavBlob(pcm));
+      if (kind === 'sample') {
+        if (sampleUrl.current) URL.revokeObjectURL(sampleUrl.current);
+        sampleUrl.current = url;
+        const a = sampleAudio.current;
+        if (a) {
+          a.src = url;
+          a.play().then(() => setSamplePlaying(true)).catch(() => undefined);
+        }
+      } else {
+        if (result) URL.revokeObjectURL(result.url);
+        setResult({
+          source: `${voice}::${useSeed}::${spoken.join('\n')}`,
+          reading,
+          pcm,
+          url,
+          tookSec: (Date.now() - startedAt) / 1000,
+        });
       }
     } catch (e) {
-      const why = e instanceof Error ? e.message : 'Lỗi khi tạo giọng đọc.';
-      setMsg(list.length > 1 ? `Đã đọc được ${done}/${list.length} đoạn thì dừng: ${why.replace(/[.\s]+$/, '')}. Các đoạn đã đọc vẫn được giữ, bấm "Đọc tiếp" để làm phần còn lại.` : why);
+      const kept = kind === 'whole' ? ' Phần đã đọc được giữ lại, bấm "Đọc cả bài" để làm tiếp.' : '';
+      if (e instanceof StoppedError) setMsg(`Đã dừng.${kept}`);
+      else setMsg(`${(e instanceof Error ? e.message : 'Lỗi khi tạo giọng đọc').replace(/[.\s]+$/, '')}.${kept}`);
     } finally {
-      setRunning(null);
+      setJob(null);
     }
   };
 
-  const changeSpeed = (next: number) => {
+  const changeSpeed = async (next: number) => {
     updatePrefs({ spm: next });
-    const keys = Object.keys(clips);
-    const out = respeedClips(keys.map((k) => clips[k].url), next);
-    setClips((prev) => {
-      const copy = { ...prev };
-      keys.forEach((k, i) => {
-        const c = out[i];
-        if (c && copy[k]) copy[k] = { ...copy[k], ...c };
-      });
-      return copy;
-    });
-    clipAudio.current?.pause();
-  };
-
-  const togglePlay = (key: string) => {
-    const a = clipAudio.current;
-    if (!a) return;
-    if (playing === key) {
-      a.pause();
-      return;
-    }
-    mergedAudio.current?.pause();
-    a.src = clips[key].url;
-    a.play().then(() => setPlaying(key)).catch(() => setPlaying(null));
-  };
-
-  const baseName = safeName(title || units[0]?.text || '');
-  const download = async (kind: 'mp3' | 'wav', index?: number) => {
-    setMsg(null);
-    const id = `${kind}${index ?? ''}`;
-    setExporting(id);
+    if (!result) return;
+    wholeAudio.current?.pause();
+    setExporting('speed');
     setPercent(0);
     try {
-      const list = index === undefined ? units : [units[index]];
-      const pcm = joinPcm(await Promise.all(list.map((u) => clipPcm(clips[u.key].url))), gapSec);
-      const blob = kind === 'wav' ? wavBlob(pcm) : await mp3Blob(pcm, (r) => setPercent(Math.round(r * 100)));
-      const name = index === undefined ? baseName : `${String(index + 1).padStart(2, '0')} - ${safeName(units[index].text, 40)}`;
-      saveBlob(blob, `${name}.${kind}`);
+      const pcm = await renderWhole(result.reading, next, (r) => setPercent(Math.round(r * 100)));
+      URL.revokeObjectURL(result.url);
+      setResult({ ...result, pcm, url: URL.createObjectURL(wavBlob(pcm)) });
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const download = async (kind: 'mp3' | 'wav') => {
+    if (!result) return;
+    setMsg(null);
+    setExporting(kind);
+    setPercent(0);
+    try {
+      const blob = kind === 'wav' ? wavBlob(result.pcm) : await mp3Blob(result.pcm, (r) => setPercent(Math.round(r * 100)));
+      saveBlob(blob, `${safeName(title || text.trim().split('\n')[0])}.${kind}`);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : 'Không xuất được tệp âm thanh.');
     } finally {
@@ -229,7 +237,12 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
     }
   };
 
-  const missing = units.filter((u) => !clips[u.key]);
+  const elapsed = job ? Math.max(0, (now - job.startedAt) / 1000) : 0;
+  const rate = job && elapsed > 1 ? Math.max(0, job.audioSec - job.resumedSec) / elapsed : 0;
+  // Chỉ ước thời gian còn lại khi đã có số đo thật
+  const gained = job ? job.ratio - job.resumedRatio : 0;
+  const remain = job && job.audioSec > job.resumedSec && gained > 0 && job.ratio < 1 ? (elapsed / gained) * (1 - job.ratio) : null;
+  const pct = job ? Math.floor(job.ratio * 100) : 0;
   const card = 'bg-[#0F172A] border border-slate-800 rounded-xl p-5 space-y-4';
   const option = (on: boolean) =>
     `rounded-lg border px-3 py-2 text-left text-xs transition-colors disabled:opacity-50 ${
@@ -238,11 +251,7 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-5 items-start">
-      <audio
-        ref={clipAudio}
-        onPause={() => setPlaying(null)}
-        onEnded={() => setPlaying(null)}
-      />
+      <audio ref={sampleAudio} onPause={() => setSamplePlaying(false)} onEnded={() => setSamplePlaying(false)} />
 
       <div className="space-y-5 min-w-0">
         <section className={card}>
@@ -276,8 +285,8 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
             className="w-full h-72 resize-y rounded-lg bg-[#0B1120] border border-slate-800 px-3 py-2.5 text-sm text-slate-200 leading-relaxed focus:outline-none focus:border-blue-500 disabled:opacity-70"
           />
           <p className="text-xs text-slate-400">
-            {units.length
-              ? `Thời lượng khoảng ${clock((syllables / spm) * 60)} · chia thành ${units.length} đoạn`
+            {spoken.length
+              ? `Thời lượng bài đọc khoảng ${clock(expectedSec)}`
               : 'Chữ viết tắt của ngành (VKSND, KSV, CQĐT…) và ngày tháng được tự đọc thành chữ đầy đủ.'}
           </p>
           <p className="text-xs text-amber-200/90">
@@ -291,57 +300,85 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={busy || !missing.length}
-              onClick={() => speakUnits(missing)}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-500 text-white"
-            >
-              {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mic className="w-4 h-4" />}
-              {running
-                ? `Đang đọc (${running.done + 1}/${running.total})…`
-                : allReady
-                ? 'Đã đọc xong'
-                : ready.length
-                ? `Đọc tiếp (còn ${missing.length} đoạn)`
-                : 'Tạo giọng đọc'}
-            </button>
-            {running && (
+          {job ? (
+            <div className="space-y-2.5 rounded-lg border border-slate-800 bg-[#0B1120] p-4">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-sm font-semibold text-white">
+                  {job.kind === 'sample' ? 'Đang tạo câu nghe thử' : job.phase}
+                </span>
+                <span className="font-mono-tabular text-lg font-semibold text-blue-300">{pct}%</span>
+              </div>
+              <div role="progressbar" aria-label="Tiến độ đọc" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div className="h-full bg-blue-500 transition-[width] duration-300" style={{ width: `${pct}%` }} />
+              </div>
+              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                {[
+                  ['Đã chạy', clock(elapsed)],
+                  ['Âm thanh đã đọc', clock(job.audioSec)],
+                  ['Tốc độ xử lý', rate ? `${rate.toFixed(1).replace('.', ',')} giây đọc/giây` : 'Chờ kết quả đầu'],
+                  ['Còn khoảng', remain === null ? '–' : clock(remain)],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <dt className="text-slate-400">{k}</dt>
+                    <dd className="font-mono-tabular text-slate-100 mt-0.5">{v}</dd>
+                  </div>
+                ))}
+              </dl>
               <button
                 type="button"
+                disabled={stopping}
                 onClick={() => {
                   stopRef.current = true;
+                  setStopping(true);
                 }}
-                className="px-4 py-2.5 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 text-slate-100"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-slate-100"
               >
-                Dừng sau đoạn này
+                {stopping ? 'Đang dừng, chờ Gemini trả nốt phần dở…' : 'Dừng'}
               </button>
-            )}
-            {!running && units.length > 1 && !ready.length && (
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={busy || !spoken.length || fresh}
+                onClick={() => run('whole')}
+                className="flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold bg-blue-600 hover:bg-blue-500 disabled:bg-slate-800 disabled:text-slate-500 text-white"
+              >
+                <Mic className="w-4 h-4" /> {fresh ? 'Đã đọc xong' : 'Đọc cả bài'}
+              </button>
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => speakUnits(units.slice(0, 1))}
-                className="px-4 py-2.5 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100"
+                onClick={() => (samplePlaying ? sampleAudio.current?.pause() : run('sample'))}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100"
               >
-                Đọc thử đoạn đầu
+                {samplePlaying ? <Square className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                {samplePlaying ? 'Dừng nghe thử' : 'Nghe thử giọng'}
               </button>
-            )}
-          </div>
+              {fresh && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    const next = seed + 100;
+                    setSeed(next);
+                    void run('whole', next);
+                  }}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100"
+                >
+                  <RefreshCw className="w-4 h-4" /> Đọc lại từ đầu
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
-        {merged && (
+        {result && !job && (
           <section className={card}>
-            <h3 className="text-sm font-semibold text-white">Toàn bài · {clock(merged.durationSec)}</h3>
-            <audio
-              ref={mergedAudio}
-              src={merged.url}
-              controls
-              className="w-full"
-              onPlay={() => clipAudio.current?.pause()}
-            />
-            <div className="flex flex-wrap gap-2.5">
+            <h3 className="text-sm font-semibold text-white">Cả bài · {clock(result.pcm.pcm.length / result.pcm.rate)}</h3>
+            {!fresh && <p className="text-xs text-amber-200">Đây là bản đọc trước khi sửa chữ hoặc đổi giọng. Bấm "Đọc cả bài" để làm bản mới.</p>}
+            <audio ref={wholeAudio} src={result.url} controls className="w-full" onPlay={() => sampleAudio.current?.pause()} />
+            <div className="flex flex-wrap items-center gap-2.5">
               {(['mp3', 'wav'] as const).map((k) => (
                 <button
                   key={k}
@@ -352,53 +389,22 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
                     k === 'mp3' ? 'bg-blue-600 hover:bg-blue-500' : 'bg-slate-800 hover:bg-slate-700'
                   }`}
                 >
-                  {exporting === k ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                  {exporting === k && k === 'mp3' ? `Đang tạo MP3 ${percent}%` : `Tải ${k.toUpperCase()}`}
+                  <Download className="w-3.5 h-3.5" />
+                  {exporting === 'mp3' && k === 'mp3' ? `Đang tạo MP3 ${percent}%` : `Tải ${k.toUpperCase()}`}
                 </button>
               ))}
+              {exporting === 'speed' && <span className="text-xs text-slate-300">Đang đổi tốc độ {percent}%</span>}
             </div>
-          </section>
-        )}
-
-        {units.length > 0 && (ready.length > 0 || running) && (
-          <section className={card}>
-            <h3 className="text-sm font-semibold text-white">
-              Từng đoạn ({ready.length}/{units.length})
-            </h3>
-            <ol className="space-y-2">
-              {units.map((u, i) => {
-                const c = clips[u.key];
-                const reading = running?.index === i;
-                return (
-                  <li key={`${i}-${u.key}`} className="rounded-lg border border-slate-800 bg-[#0B1120] p-3 space-y-2">
-                    <div className="flex items-start gap-3">
-                      <span className="font-mono-tabular text-xs text-slate-500 pt-0.5">{String(i + 1).padStart(2, '0')}</span>
-                      <p className="flex-1 min-w-0 text-xs text-slate-300 leading-relaxed line-clamp-2">{u.text}</p>
-                      <span className="font-mono-tabular text-xs text-slate-400 pt-0.5">
-                        {reading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : c ? clock(c.durationSec) : '–'}
-                      </span>
-                    </div>
-                    {c && !reading && (
-                      <div className="flex flex-wrap gap-2 pl-7">
-                        <button type="button" onClick={() => togglePlay(u.key)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-xs">
-                          {playing === u.key ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                          {playing === u.key ? 'Dừng' : 'Nghe'}
-                        </button>
-                        <button type="button" disabled={busy} onClick={() => download('mp3', i)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs">
-                          {exporting === `mp3${i}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} MP3
-                        </button>
-                        <button type="button" disabled={busy} onClick={() => speakUnits([u])} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs">
-                          <RefreshCw className="w-3 h-3" /> Đọc lại
-                        </button>
-                      </div>
-                    )}
-                    {c && c.notes.length > 0 && (
-                      <p className="pl-7 text-xs text-amber-200 leading-relaxed">Nên nghe lại, nghi đọc chưa chuẩn: {c.notes.join('; ')}</p>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
+            <p className="text-xs text-slate-400">
+              Xử lý hết {clock(result.tookSec)}.
+              {result.reading.parts.length > 1 &&
+                (result.reading.gapAfter <= 1
+                  ? ' Đã đo: giọng đều từ đầu đến cuối.'
+                  : ' Đã đo: còn chỗ giọng hơi lệch, nên nghe lại hoặc bấm "Đọc lại từ đầu".')}
+            </p>
+            {result.reading.notes.length > 0 && (
+              <p className="text-xs text-amber-200 leading-relaxed">Nên nghe lại, nghi đọc chưa chuẩn: {result.reading.notes.join('; ')}</p>
+            )}
           </section>
         )}
       </div>
@@ -468,17 +474,7 @@ export const TextToSpeechPanel: React.FC<{ active: boolean }> = ({ active }) => 
         ))}
 
         <section className={card}>
-          <h3 className="text-sm font-semibold text-white">Cách chia đoạn</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Cách chia đoạn">
-            <button type="button" role="radio" aria-checked={mode === 'auto'} disabled={busy} onClick={() => updatePrefs({ mode: 'auto' })} className={option(mode === 'auto')}>
-              <span className="block font-semibold">Tự động</span>
-              <span className="text-slate-400">Mỗi đoạn khoảng 1 phút</span>
-            </button>
-            <button type="button" role="radio" aria-checked={mode === 'paragraph'} disabled={busy} onClick={() => updatePrefs({ mode: 'paragraph' })} className={option(mode === 'paragraph')}>
-              <span className="block font-semibold">Mỗi đoạn văn một tệp</span>
-              <span className="text-slate-400">Tiện ghép theo từng cảnh video</span>
-            </button>
-          </div>
+          <h3 className="text-sm font-semibold text-white">Đọc đúng chữ</h3>
           <label className="flex items-start gap-2 text-xs text-slate-200 cursor-pointer">
             <input
               type="checkbox"

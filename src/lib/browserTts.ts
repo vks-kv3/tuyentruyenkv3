@@ -206,34 +206,59 @@ export function takeReadingNotes(): string[] {
  * Có chỗ sai thì đọc lại, tối đa 3 lượt, giữ lượt ít lỗi nhất.
  */
 async function speakChecked(voiceName: string, texts: string[]): Promise<Pcm> {
-  if (!getCheckReading()) return speak(voiceName, texts);
+  const { raw, note } = await readChecked(voiceName, texts);
+  if (note) READING_NOTES.push(note);
+  return raw;
+}
+
+export interface CheckedTake {
+  raw: Pcm;
+  /** Số chỗ còn nghi đọc sai */
+  issueCount: number;
+  note?: string;
+}
+
+/**
+ * Như speakChecked nhưng trả luôn ghi chú. `seed` khác nhau cho ra lượt đọc khác nhau;
+ * `steady` dùng lời dặn thật ngắn, vì lời dặn dài là nguyên nhân hay làm giọng Gemini bị trôi.
+ */
+export async function readChecked(
+  voiceName: string,
+  texts: string[],
+  { seed = 0, steady = false, onStep }: { seed?: number; steady?: boolean; onStep?: (step: 'read' | 'check') => void } = {}
+): Promise<CheckedTake> {
+  onStep?.('read');
+  if (!getCheckReading()) return { raw: await speak(voiceName, texts, seed, steady), issueCount: 0 };
   const spoken = texts.map(prepareForSpeech);
   let best: { raw: Pcm; issues: string[] } | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     let raw: Pcm;
     try {
-      raw = await speak(voiceName, texts, attempt);
+      if (attempt) onStep?.('read');
+      raw = await speak(voiceName, texts, seed + attempt, steady);
     } catch (e) {
       if (!best) throw e;
       break; // hết lượt đọc lại (ví dụ hết hạn mức): giữ bản tốt nhất đã có
     }
     let issues: string[];
+    onStep?.('check');
     try {
       issues = readingIssues(spoken, await transcribe(raw));
     } catch (e) {
       console.warn('Không nghe lại được để soát lỗi đọc:', e);
-      return best?.raw ?? raw;
+      return { raw: best?.raw ?? raw, issueCount: best?.issues.length ?? 0 };
     }
     if (issues.length) console.info(`Lượt đọc ${attempt + 1} nghi sai: ${issues.join('; ')}`);
     if (!best || issues.length < best.issues.length) best = { raw, issues };
     if (!best.issues.length) break;
   }
+  let note: string | undefined;
   if (best!.issues.length) {
     const where = spoken.join(' ').slice(0, 40);
     const shown = best!.issues.slice(0, 5).join(', ') + (best!.issues.length > 5 ? '…' : '');
-    READING_NOTES.push(`${shown} (đoạn "${where}…")`);
+    note = `${shown} (chỗ "${where}…")`;
   }
-  return best!.raw;
+  return { raw: best!.raw, issueCount: best!.issues.length, note };
 }
 
 /** Gemini nghe lại âm thanh và chép đúng những gì đã đọc. */
@@ -293,7 +318,7 @@ function toPcm(body: any): Pcm {
 }
 
 /** Gọi Gemini TTS đọc các đoạn liền nhau trong một lượt; trả âm thanh gốc chưa xử lý. */
-async function speak(voiceName: string, texts: string[], take = 0): Promise<Pcm> {
+async function speak(voiceName: string, texts: string[], take = 0, steady = false): Promise<Pcm> {
   const key = getBrowserGeminiKey();
   if (!key) throw new Error('Chưa nhập khóa Gemini.');
 
@@ -303,7 +328,7 @@ async function speak(voiceName: string, texts: string[], take = 0): Promise<Pcm>
 
   const lines = texts.map((t) => prepareForSpeech(t).replace(/[<>]/g, ' ').trim());
   // Phong cách đọc phải giống hệt nhau ở mọi lần đọc, nên không đưa nội dung thay đổi theo bài vào đây
-  const style = `${voiceDelivery(voiceName)}. ${pronunciationNote()}`;
+  const style = steady ? voiceDelivery(voiceName) : `${voiceDelivery(voiceName)}. ${pronunciationNote()}`;
   // Dòng 3.8 trở lên có ô riêng cho phong cách đọc và thẻ nghỉ, không bị đọc thành tiếng.
   // Dòng cũ hơn chỉ nhận đúng lời dẫn, vì kèm hướng dẫn thì dễ bị đọc lẫn vào bản tin.
   let useSeed = true;
