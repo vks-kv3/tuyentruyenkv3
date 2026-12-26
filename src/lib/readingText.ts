@@ -4,6 +4,9 @@
 
 const DICT_STORAGE = 'tuyentruyenkv3.readingDict';
 const CHECK_STORAGE = 'tuyentruyenkv3.checkReading';
+/** Phát trên window khi từ điển hoặc chế độ soát lỗi đổi, để các màn hình dùng chung luôn khớp nhau. */
+export const READING_SETTINGS_EVENT = 'tuyentruyenkv3:reading-settings';
+const notifySettings = () => window.dispatchEvent(new Event(READING_SETTINGS_EVENT));
 
 /** Chữ viết tắt thường gặp trong tin bài của ngành, đọc thành chữ đầy đủ. */
 const ABBR: Array<[string, string]> = [
@@ -76,6 +79,7 @@ export function setReadingDict(text: string): void {
   } catch {
     // bỏ qua khi trình duyệt chặn lưu trữ
   }
+  notifySettings();
 }
 
 export function getCheckReading(): boolean {
@@ -92,6 +96,7 @@ export function setCheckReading(on: boolean): void {
   } catch {
     // bỏ qua
   }
+  notifySettings();
 }
 
 /** Mỗi dòng "chữ viết = cách đọc" (hoặc dùng → hay :). */

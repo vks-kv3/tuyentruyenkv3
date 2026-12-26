@@ -8,6 +8,8 @@ import type { BroadcastProject, UploadedPhoto } from '../types/broadcast';
 interface BroadcastMonitorProps {
   project: BroadcastProject;
   photos: UploadedPhoto[];
+  /** false khi đang mở chức năng khác: tạm dừng phát */
+  active?: boolean;
 }
 
 function formatTimecode(sec: number): string {
@@ -18,10 +20,13 @@ function formatTimecode(sec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`;
 }
 
-export const BroadcastMonitor: React.FC<BroadcastMonitorProps> = ({ project, photos }) => {
+export const BroadcastMonitor: React.FC<BroadcastMonitorProps> = ({ project, photos, active = true }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  useEffect(() => {
+    if (!active) setIsPlaying(false);
+  }, [active]);
   const [isMuted, setIsMuted] = useState(false);
   const [showSafeGuides, setShowSafeGuides] = useState(false);
   const [mediaVersion, setMediaVersion] = useState(0);

@@ -12,7 +12,7 @@ import {
   setBrowserGeminiKey,
   takeReadingNotes,
 } from '../lib/browserTts';
-import { getCheckReading, getReadingDict, setCheckReading, setReadingDict } from '../lib/readingText';
+import { READING_SETTINGS_EVENT, getCheckReading, getReadingDict, setCheckReading, setReadingDict } from '../lib/readingText';
 import { hasServer, localBgmUrl } from '../lib/serverless';
 
 interface VoiceAudioPanelProps {
@@ -116,6 +116,15 @@ export const VoiceAudioPanel: React.FC<VoiceAudioPanelProps> = ({
   };
   const [checkReading, setCheckReadingState] = useState(() => getCheckReading());
   const [readingDict, setReadingDictState] = useState(() => getReadingDict());
+  // Từ điển và chế độ soát lỗi cũng sửa được ở màn hình "Văn bản thành giọng nói"
+  useEffect(() => {
+    const sync = () => {
+      setCheckReadingState(getCheckReading());
+      setReadingDictState(getReadingDict());
+    };
+    window.addEventListener(READING_SETTINGS_EVENT, sync);
+    return () => window.removeEventListener(READING_SETTINGS_EVENT, sync);
+  }, []);
   const [showKeyBox, setShowKeyBox] = useState(false);
   const [keyInput, setKeyInput] = useState(() => getBrowserGeminiKey());
   const [pendingPreview, setPendingPreview] = useState<VoiceOption | null>(null);

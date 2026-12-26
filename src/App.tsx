@@ -4,6 +4,7 @@ import { AssetsUploadPanel } from './components/AssetsUploadPanel';
 import { BroadcastMonitor } from './components/BroadcastMonitor';
 import { ExportVideoPanel } from './components/ExportVideoPanel';
 import { StoryboardPanel } from './components/StoryboardPanel';
+import { TextToSpeechPanel } from './components/TextToSpeechPanel';
 import { VoiceAudioPanel } from './components/VoiceAudioPanel';
 import { calibrateTickerParams } from './lib/broadcastRenderer';
 import { hasServer, localAnalyzeStoryboard } from './lib/serverless';
@@ -14,6 +15,7 @@ import type {
   UploadedPhoto,
 } from './types/broadcast';
 
+type AppMode = 'bulletin' | 'tts';
 type StudioTab = 'assets' | 'storyboard' | 'audio' | 'export';
 
 const INITIAL_PROJECT: BroadcastProject = {
@@ -36,6 +38,7 @@ const INITIAL_PROJECT: BroadcastProject = {
 };
 
 export default function App() {
+  const [mode, setMode] = useState<AppMode>('bulletin');
   const [activeTab, setActiveTab] = useState<StudioTab>('assets');
   const [project, setProject] = useState<BroadcastProject>(INITIAL_PROJECT);
   const [docText, setDocText] = useState('');
@@ -223,26 +226,53 @@ export default function App() {
     <div className="min-h-screen bg-[#0B1120] text-slate-100 flex flex-col">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-[#0B1120]/95 backdrop-blur border-b border-slate-800">
-        <div className="max-w-[1680px] mx-auto px-6 h-14 flex items-center justify-between gap-8">
+        <div className="max-w-[1680px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
           <button
             type="button"
-            onClick={() => setActiveTab('assets')}
+            onClick={() => {
+              setMode('bulletin');
+              setActiveTab('assets');
+            }}
             className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0 text-left"
           >
             Xưởng Bản Tin VKSND Khu Vực 3
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('export')}
-            className="px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors whitespace-nowrap shrink-0"
-          >
-            Xuất Video MP4
-          </button>
+          <nav className="flex gap-1 rounded-lg bg-slate-900 border border-slate-800 p-1" aria-label="Chức năng">
+            {([
+              ['bulletin', 'Dựng bản tin'],
+              ['tts', 'Văn bản thành giọng nói'],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={mode === id ? 'page' : undefined}
+                onClick={() => setMode(id)}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors ${
+                  mode === id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          {mode === 'bulletin' && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('export')}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Xuất Video MP4
+            </button>
+          )}
         </div>
       </header>
 
       {/* Main Broadcast Production Workspace: màn hình bên trái, khung các bước bên phải */}
-      <main className="flex-1 max-w-[1680px] w-full mx-auto px-6 py-5 grid grid-cols-1 xl:grid-cols-[minmax(0,1.35fr)_minmax(520px,1fr)] gap-5 items-start">
+      {/* Hai chức năng cùng được giữ, chỉ ẩn đi, để chuyển qua lại không mất việc đang làm */}
+      <main className={`flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-5 ${mode === 'tts' ? '' : 'hidden'}`}>
+        <TextToSpeechPanel active={mode === 'tts'} />
+      </main>
+      <main className={`flex-1 max-w-[1680px] w-full mx-auto px-6 py-5 ${mode === 'bulletin' ? 'grid' : 'hidden'} grid-cols-1 xl:grid-cols-[minmax(0,1.35fr)_minmax(520px,1fr)] gap-5 items-start`}>
         <div className="space-y-4 xl:sticky xl:top-[72px]">
           {errorMsg && (
             <div className="flex items-start justify-between gap-3 bg-red-950/60 border border-red-700/60 text-red-100 px-4 py-3 rounded-xl text-sm">
@@ -262,7 +292,7 @@ export default function App() {
           )}
 
           {/* 16:9 Live Broadcast Monitor */}
-          <BroadcastMonitor project={project} photos={photos} />
+          <BroadcastMonitor project={project} photos={photos} active={mode === 'bulletin'} />
         </div>
 
         {/* Khung chọn bước: Tư liệu – Kịch bản – Giọng đọc – Xuất video */}
